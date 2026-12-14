@@ -15,6 +15,7 @@ namespace ArtisanPackUI\SocialMedia;
 
 use ArtisanPackUI\SocialMedia\Networks\Capabilities\ContentValidator;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
+use ArtisanPackUI\SocialMedia\Publishing\SocialPublisher;
 use ArtisanPackUI\SocialMedia\Testing\FakeSocialNetwork;
 
 /**
@@ -51,6 +52,18 @@ class SocialMedia
 	public function networks(): NetworkRegistry
 	{
 		return $this->networks;
+	}
+
+	/**
+	 * Gets the publisher, the only place post, target and segment statuses change.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return SocialPublisher The publisher.
+	 */
+	public function publisher(): SocialPublisher
+	{
+		return app( SocialPublisher::class );
 	}
 
 	/**

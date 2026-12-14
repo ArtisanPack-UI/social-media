@@ -17,12 +17,14 @@ use ArtisanPackUI\SocialMedia\Casts\UtcDateTime;
 use ArtisanPackUI\SocialMedia\Database\Factories\SocialPostFactory;
 use ArtisanPackUI\SocialMedia\Database\Tables;
 use ArtisanPackUI\SocialMedia\Enums\PostStatus;
+use ArtisanPackUI\SocialMedia\Events\PostCreated;
 use ArtisanPackUI\SocialMedia\Models\Concerns\UsesUtcTimestamps;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
+use Illuminate\Support\Facades\Event;
 use InvalidArgumentException;
 
 /**
@@ -156,6 +158,20 @@ class SocialPost extends Model
 			$target->setSegments( is_string( $segments ) ? [ $segments ] : $segments );
 
 			return $target;
+		} );
+	}
+
+	/**
+	 * Boots the model: fires PostCreated for every new post.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return void
+	 */
+	protected static function booted(): void
+	{
+		static::created( static function ( self $post ): void {
+			Event::dispatch( new PostCreated( $post ) );
 		} );
 	}
 
