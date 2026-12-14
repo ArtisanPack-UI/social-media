@@ -15,6 +15,7 @@ namespace ArtisanPackUI\SocialMedia;
 
 use ArtisanPackUI\SocialMedia\Networks\Capabilities\ContentValidator;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
+use ArtisanPackUI\SocialMedia\Testing\FakeSocialNetwork;
 
 /**
  * Entry point for the social media package, reached through the SocialMedia facade.
@@ -62,5 +63,22 @@ class SocialMedia
 	public function validator(): ContentValidator
 	{
 		return new ContentValidator( $this->networks );
+	}
+
+	/**
+	 * Replaces a network with a FakeSocialNetwork for testing, and returns the fake.
+	 *
+	 * Every account on that network then gets a fake client that records its
+	 * calls and makes no HTTP requests.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string  $network  The network key, such as `mastodon`.
+	 *
+	 * @return FakeSocialNetwork The fake.
+	 */
+	public function fake( string $network = FakeSocialNetwork::DEFAULT_NETWORK ): FakeSocialNetwork
+	{
+		return FakeSocialNetwork::swap( $network, $this->networks );
 	}
 }
