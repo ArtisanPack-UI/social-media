@@ -171,13 +171,13 @@ class FakeSocialNetwork implements NetworkDriver
 	protected IdempotencyGuarantee $idempotency;
 
 	/**
-	 * Whether clients implement SupportsThreads.
+	 * Whether the network supports threads, or null to follow its capabilities.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @var bool
+	 * @var bool|null
 	 */
-	protected bool $threads;
+	protected ?bool $threads = null;
 
 	/**
 	 * Capabilities that replace the network's own, or a factory for them.
@@ -243,6 +243,51 @@ class FakeSocialNetwork implements NetworkDriver
 	protected array $posts = [];
 
 	/**
+	 * Positions in the posts list, keyed by post id.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var array<string, int>
+	 */
+	protected array $byId = [];
+
+	/**
+	 * The newest post's position for each account and idempotency key.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var array<string, int>
+	 */
+	protected array $latestByKey = [];
+
+	/**
+	 * Post ids per account identity, oldest first.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var array<string, list<string>>
+	 */
+	protected array $byAccount = [];
+
+	/**
+	 * Positions of replies, keyed by the id of the post replied to.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var array<string, list<int>>
+	 */
+	protected array $replies = [];
+
+	/**
+	 * The number of replies in each thread, keyed by the root's id.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var array<string, int>
+	 */
+	protected array $threadReplies = [];
+
+	/**
 	 * Ids of deleted posts.
 	 *
 	 * @since 1.0.0
@@ -290,10 +335,9 @@ class FakeSocialNetwork implements NetworkDriver
 	/**
 	 * Creates the fake.
 	 *
-	 * The idempotency guarantee and thread support start out as the named
-	 * network's: Mastodon keeps keys for an hour, Bluesky for good and Tumblr not
-	 * at all, and Tumblr has no threads. Any other key gets a permanent guarantee
-	 * and threads.
+	 * The idempotency guarantee starts out as the named network's: Mastodon
+	 * keeps keys for an hour, Bluesky for good and Tumblr not at all. Any other
+	 * key gets a permanent guarantee. Thread support follows the capabilities.
 	 *
 	 * @since 1.0.0
 	 *
@@ -309,8 +353,6 @@ class FakeSocialNetwork implements NetworkDriver
 			Network::TUMBLR   => IdempotencyGuarantee::none(),
 			default           => IdempotencyGuarantee::permanent(),
 		};
-
-		$this->threads = Network::TUMBLR !== $network;
 	}
 
 	/**
@@ -378,6 +420,9 @@ class FakeSocialNetwork implements NetworkDriver
 	/**
 	 * Builds a fake client for an account.
 	 *
+	 * The client implements SupportsThreads exactly when the account's
+	 * capabilities list Feature::THREADS, so the validator and the client agree.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @param  SocialAccount  $account  The account.
@@ -386,7 +431,7 @@ class FakeSocialNetwork implements NetworkDriver
 	 */
 	public function client( SocialAccount $account ): NetworkClient
 	{
-		return $this->threads
+		return $this->capabilities( $account )->supports( Feature::THREADS )
 			? new FakeThreadedNetworkClient( $this, $account )
 			: new FakeNetworkClient( $this, $account );
 	}
@@ -396,7 +441,8 @@ class FakeSocialNetwork implements NetworkDriver
 	 *
 	 * In order: capabilities set with withCapabilities(), the replaced driver's,
 	 * the package's own for Mastodon, Bluesky and Tumblr, and otherwise generous
-	 * generic limits.
+	 * generic limits. withThreads() and withoutThreads() then add or remove
+	 * Feature::THREADS, leaving everything else as it is.
 	 *
 	 * @since 1.0.0
 	 *
@@ -406,36 +452,44 @@ class FakeSocialNetwork implements NetworkDriver
 	 */
 	public function capabilities( ?SocialAccount $account = null ): NetworkCapabilities
 	{
-		if ( $this->capabilities instanceof Closure ) {
-			return ( $this->capabilities )( $account );
-		}
-
-		if ( null !== $this->capabilities ) {
-			return $this->capabilities;
-		}
-
-		if ( null !== $this->original ) {
-			return $this->original->capabilities( $account );
-		}
-
-		return match ( $this->network ) {
-			Network::MASTODON => MastodonCapabilities::forAccount( $account ),
-			Network::BLUESKY  => BlueskyCapabilities::make(),
-			Network::TUMBLR   => TumblrCapabilities::make(),
-			default           => $this->genericCapabilities(),
+		$capabilities = match ( true ) {
+			$this->capabilities instanceof Closure => ( $this->capabilities )( $account ),
+			null !== $this->capabilities           => $this->capabilities,
+			null !== $this->original               => $this->original->capabilities( $account ),
+			default                                => match ( $this->network ) {
+				Network::MASTODON => MastodonCapabilities::forAccount( $account ),
+				Network::BLUESKY  => BlueskyCapabilities::make(),
+				Network::TUMBLR   => TumblrCapabilities::make(),
+				default           => $this->genericCapabilities(),
+			},
 		};
+
+		if ( null === $this->threads || $this->threads === $capabilities->supports( Feature::THREADS ) ) {
+			return $capabilities;
+		}
+
+		$features = array_values( array_diff( $capabilities->features, [ Feature::THREADS ] ) );
+
+		return new NetworkCapabilities(
+			network: $capabilities->network,
+			text: $capabilities->text,
+			media: $capabilities->media,
+			link: $capabilities->link,
+			features: $this->threads ? [ Feature::THREADS, ...$features ] : $features,
+		);
 	}
 
 	/**
-	 * Gets the payload class. Fake accounts always store a FakeAuthPayload.
+	 * Gets the payload class: the replaced driver's, so stored credentials read
+	 * back unchanged, or FakeAuthPayload for a network with no real driver.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @return class-string<FakeAuthPayload> The payload class.
+	 * @return class-string<AuthPayload> The payload class.
 	 */
 	public function authPayloadClass(): string
 	{
-		return FakeAuthPayload::class;
+		return $this->original?->authPayloadClass() ?? FakeAuthPayload::class;
 	}
 
 	/**
@@ -455,15 +509,15 @@ class FakeSocialNetwork implements NetworkDriver
 	}
 
 	/**
-	 * Sets whether clients implement SupportsThreads.
+	 * Sets whether the network supports threads, in its clients and its capabilities alike.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param  bool  $threads  Whether the network supports threads.
+	 * @param  bool|null  $threads  Whether the network supports threads, or null to follow its capabilities.
 	 *
 	 * @return static The fake.
 	 */
-	public function withThreads( bool $threads = true ): static
+	public function withThreads( ?bool $threads = true ): static
 	{
 		$this->threads = $threads;
 
@@ -471,7 +525,7 @@ class FakeSocialNetwork implements NetworkDriver
 	}
 
 	/**
-	 * Makes clients plain NetworkClients without publishReply(), like Tumblr's.
+	 * Drops threads: clients lose publishReply() and the capabilities lose Feature::THREADS.
 	 *
 	 * @since 1.0.0
 	 *
@@ -619,18 +673,22 @@ class FakeSocialNetwork implements NetworkDriver
 	 * Builds a connection, as a network's auth helper would return after a successful connect.
 	 *
 	 * Pass it to SocialAccount::connect() to test a host's connect flow without
-	 * HTTP. The credentials are a FakeAuthPayload.
+	 * HTTP. On a network with no real driver, the credentials default to a fresh
+	 * FakeAuthPayload. A fake that replaced a registered driver stores that
+	 * driver's payload class, so pass one as `$auth`.
 	 *
 	 * @since 1.0.0
 	 *
 	 * @param  string|null           $externalId   The network's account id, or null for a random one.
 	 * @param  string|null           $handle       The handle.
 	 * @param  string|null           $displayName  The display name.
-	 * @param  AuthPayload|null      $auth         The credentials, or null for a fresh FakeAuthPayload.
+	 * @param  AuthPayload|null      $auth         The credentials, or null for a fresh FakeAuthPayload where that is the payload class.
 	 * @param  array<string, mixed>  $metadata     Non-secret facts.
 	 * @param  string|null           $instanceUrl  The instance URL, for Mastodon-like networks.
 	 * @param  string|null           $avatarUrl    The avatar URL.
 	 * @param  string|null           $profileUrl   The profile URL.
+	 *
+	 * @throws InvalidArgumentException When the credentials aren't the network's payload class.
 	 *
 	 * @return ConnectedAccount The connection.
 	 */
@@ -644,14 +702,28 @@ class FakeSocialNetwork implements NetworkDriver
 		?string $avatarUrl = null,
 		?string $profileUrl = null,
 	): ConnectedAccount {
-		return new ConnectedAccount(
-			network: $this->network,
-			externalId: $externalId ?? (string) Str::uuid(),
-			auth: $auth ?? new FakeAuthPayload(
+		$payloadClass = $this->authPayloadClass();
+
+		if ( null === $auth && FakeAuthPayload::class === $payloadClass ) {
+			$auth = new FakeAuthPayload(
 				accessToken: Str::random( 40 ),
 				refreshToken: Str::random( 40 ),
 				grant: (string) Str::uuid(),
-			),
+			);
+		}
+
+		if ( ! $auth instanceof $payloadClass ) {
+			throw new InvalidArgumentException( sprintf(
+				'The [%s] network stores %s credentials; pass one as $auth.',
+				$this->network,
+				$payloadClass,
+			) );
+		}
+
+		return new ConnectedAccount(
+			network: $this->network,
+			externalId: $externalId ?? (string) Str::uuid(),
+			auth: $auth,
 			handle: $handle,
 			displayName: $displayName,
 			avatarUrl: $avatarUrl,
@@ -672,6 +744,10 @@ class FakeSocialNetwork implements NetworkDriver
 	 * @param  PublishRequest     $request  The segment.
 	 * @param  ReplyContext|null  $replyTo  The thread position, for a reply.
 	 *
+	 * A retry the idempotency guarantee covers returns the original post, even if
+	 * a reply's parent has since been deleted. A new reply needs a live parent;
+	 * otherwise it is rejected before any scripted failure is used up.
+	 *
 	 * @throws NetworkException When a failure is scripted, or a reply's parent doesn't exist.
 	 *
 	 * @return PublishedPost The post.
@@ -684,13 +760,9 @@ class FakeSocialNetwork implements NetworkDriver
 
 		$this->attempts[ $request->idempotencyKey ] = ( $this->attempts[ $request->idempotencyKey ] ?? 0 ) + 1;
 
-		$failure = $this->takeFailure( $operation, $account, $request->position );
+		$original = $this->deduplicated( $account, $request );
 
-		if ( null !== $failure && ! $failure->landed ) {
-			throw $failure->toException( $this->network, $operation );
-		}
-
-		if ( null !== $replyTo && ! $this->isLive( $replyTo->parent->id ) ) {
+		if ( null === $original && null !== $replyTo && ! $this->isLive( $replyTo->parent->id ) ) {
 			throw new RejectedException(
 				sprintf( 'The post [%s] being replied to does not exist.', $replyTo->parent->id ),
 				$this->network,
@@ -700,7 +772,13 @@ class FakeSocialNetwork implements NetworkDriver
 			);
 		}
 
-		$post = $this->deduplicated( $account, $request ) ?? $this->create( $account, $request, $replyTo );
+		$failure = $this->takeFailure( $operation, $account, $request->position );
+
+		if ( null !== $failure && ! $failure->landed ) {
+			throw $failure->toException( $this->network, $operation );
+		}
+
+		$post = $original ?? $this->create( $account, $request, $replyTo );
 
 		if ( null !== $failure ) {
 			throw $failure->toException( $this->network, $operation );
@@ -752,12 +830,9 @@ class FakeSocialNetwork implements NetworkDriver
 			return $this->accountMetrics;
 		}
 
-		$posts = array_filter(
-			$this->posts,
-			fn ( FakePost $post ): bool => $this->sameAccount( $account, $post->account ) && $this->isLive( $post->id() ),
-		);
+		$ids = $this->byAccount[ $this->accountIdentity( $account ) ] ?? [];
 
-		return new AccountMetrics( followers: 0, following: 0, posts: count( $posts ) );
+		return new AccountMetrics( followers: 0, following: 0, posts: count( array_filter( $ids, fn ( string $id ): bool => ! isset( $this->deleted[ $id ] ) ) ) );
 	}
 
 	/**
@@ -773,7 +848,8 @@ class FakeSocialNetwork implements NetworkDriver
 	 * @throws NetworkException When a failure is scripted.
 	 *
 	 * @return array<string, PostMetrics> Metrics set with withPostMetrics(), or zeros and a
-	 *                                    reply count for live posts. Other posts are missing.
+	 *                                    reply count for live posts. Deleted and unknown posts
+	 *                                    are missing.
 	 */
 	public function handlePostMetrics( SocialAccount $account, array $posts ): array
 	{
@@ -782,6 +858,10 @@ class FakeSocialNetwork implements NetworkDriver
 		$metrics = [];
 
 		foreach ( $posts as $post ) {
+			if ( isset( $this->deleted[ $post->id ] ) ) {
+				continue;
+			}
+
 			if ( isset( $this->postMetrics[ $post->id ] ) ) {
 				$metrics[ $post->id ] = $this->postMetrics[ $post->id ];
 			} elseif ( $this->isLive( $post->id ) ) {
@@ -1013,8 +1093,10 @@ class FakeSocialNetwork implements NetworkDriver
 	/**
 	 * Asserts that a thread was posted: a top-level post followed by replies, each to the one before.
 	 *
-	 * The thread must have exactly the given segments. Every reply must name the
-	 * first post as its root and the previous post as its parent.
+	 * The thread must have exactly the given segments and no others: every reply
+	 * names the first post as its root and the previous post as its parent, and
+	 * no post branches off the chain. With an account, every segment must be that
+	 * account's.
 	 *
 	 * @since 1.0.0
 	 *
@@ -1038,7 +1120,7 @@ class FakeSocialNetwork implements NetworkDriver
 				continue;
 			}
 
-			if ( $this->threadFollows( $root, array_slice( $segments, 1 ) ) ) {
+			if ( $this->threadFollows( $root, array_slice( $segments, 1 ), $account ) ) {
 				PHPUnit::assertTrue( true );
 
 				return $this;
@@ -1177,11 +1259,7 @@ class FakeSocialNetwork implements NetworkDriver
 				altText: new AltTextLimits( maxLength: 1500, unit: TextUnit::Graphemes ),
 			),
 			link: LinkBehavior::Unfurled,
-			features: array_values( array_filter( [
-				$this->threads ? Feature::THREADS : null,
-				Feature::ALT_TEXT,
-				Feature::EMPTY_TEXT_WITH_MEDIA,
-			] ) ),
+			features: [ Feature::THREADS, Feature::ALT_TEXT, Feature::EMPTY_TEXT_WITH_MEDIA ],
 		);
 	}
 
@@ -1307,13 +1385,15 @@ class FakeSocialNetwork implements NetworkDriver
 	 */
 	protected function deduplicated( SocialAccount $account, PublishRequest $request ): ?FakePost
 	{
-		foreach ( array_reverse( $this->posts ) as $post ) {
-			if ( $post->idempotencyKey() === $request->idempotencyKey && $this->sameAccount( $account, $post->account ) ) {
-				return $this->idempotency->covers( $post->published->publishedAt, CarbonImmutable::now( 'UTC' ) ) ? $post : null;
-			}
+		$index = $this->latestByKey[ $this->accountIdentity( $account ) . '|' . $request->idempotencyKey ] ?? null;
+
+		if ( null === $index ) {
+			return null;
 		}
 
-		return null;
+		$post = $this->posts[ $index ];
+
+		return $this->idempotency->covers( $post->published->publishedAt, CarbonImmutable::now( 'UTC' ) ) ? $post : null;
 	}
 
 	/**
@@ -1329,7 +1409,10 @@ class FakeSocialNetwork implements NetworkDriver
 	 */
 	protected function create( SocialAccount $account, PublishRequest $request, ?ReplyContext $replyTo ): FakePost
 	{
-		$number = ++$this->sequence;
+		do {
+			$number = ++$this->sequence;
+			$id     = sprintf( '%s-%d', $this->network, $number );
+		} while ( isset( $this->deleted[ $id ] ) );
 
 		$post = new FakePost(
 			network: $this->network,
@@ -1338,14 +1421,25 @@ class FakeSocialNetwork implements NetworkDriver
 			replyTo: $replyTo,
 			published: new PublishedPost(
 				reference: new PostReference(
-					id: sprintf( '%s-%d', $this->network, $number ),
+					id: $id,
 					url: sprintf( 'https://%s.test/posts/%d', Str::slug( $this->network ), $number ),
 				),
 				publishedAt: CarbonImmutable::now( 'UTC' ),
 			),
 		);
 
+		$index         = count( $this->posts );
+		$identity      = $this->accountIdentity( $account );
 		$this->posts[] = $post;
+
+		$this->byId[ $id ]                                               = $index;
+		$this->latestByKey[ $identity . '|' . $request->idempotencyKey ] = $index;
+		$this->byAccount[ $identity ][]                                  = $id;
+
+		if ( null !== $replyTo ) {
+			$this->replies[ $replyTo->parent->id ][]   = $index;
+			$this->threadReplies[ $replyTo->root->id ] = ( $this->threadReplies[ $replyTo->root->id ] ?? 0 ) + 1;
+		}
 
 		return $post;
 	}
@@ -1361,17 +1455,7 @@ class FakeSocialNetwork implements NetworkDriver
 	 */
 	protected function isLive( string $id ): bool
 	{
-		if ( isset( $this->deleted[ $id ] ) ) {
-			return false;
-		}
-
-		foreach ( $this->posts as $post ) {
-			if ( $post->id() === $id ) {
-				return true;
-			}
-		}
-
-		return false;
+		return ! isset( $this->deleted[ $id ] ) && isset( $this->byId[ $id ] );
 	}
 
 	/**
@@ -1386,41 +1470,38 @@ class FakeSocialNetwork implements NetworkDriver
 	protected function replyCount( string $id ): int
 	{
 		return count( array_filter(
-			$this->posts,
-			fn ( FakePost $post ): bool => $post->replyTo?->parent->id === $id && $this->isLive( $post->id() ),
+			$this->replies[ $id ] ?? [],
+			fn ( int $index ): bool => ! isset( $this->deleted[ $this->posts[ $index ]->id() ] ),
 		) );
 	}
 
 	/**
-	 * Checks that a root post's replies match the remaining segments, and that nothing follows them.
+	 * Checks that a root post's replies are exactly the remaining segments, in a single chain.
 	 *
 	 * @since 1.0.0
 	 *
 	 * @param  FakePost                                $root      The thread's first post.
 	 * @param  list<(Closure(FakePost): bool)|string>  $segments  The segments after the first.
+	 * @param  int|SocialAccount|string|null          $account   Only this account's posts.
 	 *
 	 * @return bool Whether the thread matches exactly.
 	 */
-	protected function threadFollows( FakePost $root, array $segments ): bool
+	protected function threadFollows( FakePost $root, array $segments, SocialAccount|int|string|null $account ): bool
 	{
+		if ( count( $segments ) !== ( $this->threadReplies[ $root->id() ] ?? 0 ) ) {
+			return false;
+		}
+
 		$previous = $root;
 
 		foreach ( $segments as $segment ) {
-			$next = null;
+			$replies = $this->repliesTo( $root, $previous );
 
-			foreach ( $this->repliesTo( $root, $previous ) as $reply ) {
-				if ( $this->matches( $reply, $segment ) ) {
-					$next = $reply;
-
-					break;
-				}
-			}
-
-			if ( null === $next ) {
+			if ( 1 !== count( $replies ) || ! $this->sameAccount( $account, $replies[0]->account ) || ! $this->matches( $replies[0], $segment ) ) {
 				return false;
 			}
 
-			$previous = $next;
+			$previous = $replies[0];
 		}
 
 		return [] === $this->repliesTo( $root, $previous );
@@ -1438,10 +1519,15 @@ class FakeSocialNetwork implements NetworkDriver
 	 */
 	protected function repliesTo( FakePost $root, FakePost $parent ): array
 	{
-		return array_values( array_filter(
-			$this->posts,
-			static fn ( FakePost $post ): bool => $post->replyTo?->root->id === $root->id() && $post->replyTo->parent->id === $parent->id(),
-		) );
+		$replies = [];
+
+		foreach ( $this->replies[ $parent->id() ] ?? [] as $index ) {
+			if ( $this->posts[ $index ]->replyTo?->root->id === $root->id() ) {
+				$replies[] = $this->posts[ $index ];
+			}
+		}
+
+		return $replies;
 	}
 
 	/**

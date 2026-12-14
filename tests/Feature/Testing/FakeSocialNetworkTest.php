@@ -6,6 +6,7 @@ use ArtisanPackUI\SocialMedia\Events\AccountConnected;
 use ArtisanPackUI\SocialMedia\Facades\SocialMedia;
 use ArtisanPackUI\SocialMedia\Models\SocialAccount;
 use ArtisanPackUI\SocialMedia\Models\SocialPost;
+use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyCapabilities;
 use ArtisanPackUI\SocialMedia\Networks\Capabilities\Feature;
 use ArtisanPackUI\SocialMedia\Networks\Contracts\NetworkClient;
 use ArtisanPackUI\SocialMedia\Networks\Contracts\SupportsThreads;
@@ -29,6 +30,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\AssertionFailedError;
 use Tests\Fixtures\CapableNetworkDriver;
+use Tests\Fixtures\HostAuthPayload;
 
 uses( RefreshDatabase::class );
 
@@ -83,7 +85,29 @@ describe( 'swapping', function (): void {
 
 		expect( $fake->label() )->toBe( 'Capable' )
 			->and( $fake->capabilities()->network )->toBe( Network::TUMBLR )
-			->and( $fake->client( SocialAccount::factory()->create() ) )->toBeInstanceOf( SupportsThreads::class );
+			->and( $fake->client( SocialAccount::factory()->create() ) )->not->toBeInstanceOf( SupportsThreads::class );
+	} );
+
+	it( 'keeps reading a replaced driver\'s stored credentials', function (): void {
+		app( NetworkRegistry::class )->extend( 'host', fn (): CapableNetworkDriver => new class( 'host', fn () => BlueskyCapabilities::make(), true ) extends CapableNetworkDriver {
+			public function authPayloadClass(): string
+			{
+				return HostAuthPayload::class;
+			}
+		} );
+
+		$account = SocialAccount::factory()->create( [ 'network' => 'host', 'auth' => new HostAuthPayload( 'host-token' ) ] );
+		$fake    = FakeSocialNetwork::swap( 'host' );
+
+		expect( $fake->authPayloadClass() )->toBe( HostAuthPayload::class )
+			->and( $account->fresh()->auth )->toEqual( new HostAuthPayload( 'host-token' ) )
+			->and( $fake->client( $account->fresh() )->refreshAuth() )->toEqual( new HostAuthPayload( 'host-token' ) )
+			->and( fn () => $fake->connection() )->toThrow( InvalidArgumentException::class, HostAuthPayload::class )
+			->and( fn () => $fake->connection( auth: new FakeAuthPayload( 'x' ) ) )->toThrow( InvalidArgumentException::class );
+
+		$connected = SocialAccount::connect( $fake->connection( auth: new HostAuthPayload( 'new-token' ) ) );
+
+		expect( $connected->fresh()->auth )->toEqual( new HostAuthPayload( 'new-token' ) );
 	} );
 
 	it( 'replaces an earlier fake without stacking', function (): void {
@@ -110,12 +134,31 @@ describe( 'swapping', function (): void {
 		'other'    => [ 'example', null, true ],
 	] );
 
-	it( 'can drop threads from any network', function (): void {
-		$fake = FakeSocialNetwork::swap()->withoutThreads();
+	it( 'keeps the client and the capabilities in step when threads are overridden', function ( string $network, Closure $configure, bool $threads ): void {
+		app( NetworkRegistry::class )->extend( 'capable', fn (): CapableNetworkDriver => new CapableNetworkDriver( 'capable', fn () => TumblrCapabilities::make(), false ) );
 
-		expect( $fake->client( SocialAccount::factory()->create() ) )->not->toBeInstanceOf( SupportsThreads::class )
-			->and( $fake->capabilities()->supports( Feature::THREADS ) )->toBeFalse();
-	} );
+		$fake    = $configure( FakeSocialNetwork::swap( $network ) );
+		$account = SocialAccount::factory()->create( [ 'network' => $network ] );
+		$before  = $fake->withThreads( null )->capabilities( $account );
+
+		$configure( $fake );
+
+		$after = $fake->capabilities( $account );
+
+		expect( $fake->client( $account ) instanceof SupportsThreads )->toBe( $threads )
+			->and( $after->supports( Feature::THREADS ) )->toBe( $threads )
+			->and( array_values( array_diff( $after->features, [ Feature::THREADS ] ) ) )->toBe( array_values( array_diff( $before->features, [ Feature::THREADS ] ) ) )
+			->and( $after->text )->toEqual( $before->text )
+			->and( $after->media )->toEqual( $before->media )
+			->and( $after->link )->toBe( $before->link );
+	} )->with( [
+		'generic without'         => [ 'example', fn ( FakeSocialNetwork $fake ) => $fake->withoutThreads(), false ],
+		'mastodon without'        => [ Network::MASTODON, fn ( FakeSocialNetwork $fake ) => $fake->withoutThreads(), false ],
+		'tumblr with'             => [ Network::TUMBLR, fn ( FakeSocialNetwork $fake ) => $fake->withThreads(), true ],
+		'wrapped driver with'     => [ 'capable', fn ( FakeSocialNetwork $fake ) => $fake->withThreads(), true ],
+		'set capabilities with'   => [ 'example', fn ( FakeSocialNetwork $fake ) => $fake->withCapabilities( TumblrCapabilities::make() )->withThreads(), true ],
+		'set capabilities follow' => [ 'example', fn ( FakeSocialNetwork $fake ) => $fake->withCapabilities( fn () => TumblrCapabilities::make() ), false ],
+	] );
 
 	it( 'gives factory-made accounts a working client without a swap', function (): void {
 		$account = SocialAccount::factory()->create();
@@ -198,6 +241,28 @@ describe( 'threads', function (): void {
 		'wrong root'  => [ [ 'Two', 'Three' ] ],
 	] );
 
+	it( 'fails when a reply in the thread is another account\'s', function (): void {
+		$fake   = FakeSocialNetwork::swap();
+		$author = SocialAccount::factory()->create();
+		$root   = $fake->client( $author )->publish( segment( 'One' ) )->reference;
+
+		$fake->client( SocialAccount::factory()->create() )->publishReply( segment( 'Two', 1 ), new ReplyContext( $root, $root ) );
+
+		$fake->assertThreadPosted( [ 'One', 'Two' ] );
+
+		expect( fn () => $fake->assertThreadPosted( [ 'One', 'Two' ], $author ) )->toThrow( AssertionFailedError::class );
+	} );
+
+	it( 'fails when the thread branches', function (): void {
+		$fake     = FakeSocialNetwork::swap();
+		$client   = $fake->client( SocialAccount::factory()->create() );
+		[ $root ] = publishThread( $client, [ 'One', 'Two' ] );
+
+		$client->publishReply( segment( 'Sibling', 1 ), new ReplyContext( $root, $root ) );
+
+		expect( fn () => $fake->assertThreadPosted( [ 'One', 'Two' ] ) )->toThrow( AssertionFailedError::class );
+	} );
+
 	it( 'fails for another account\'s thread', function (): void {
 		$fake = FakeSocialNetwork::swap();
 
@@ -250,6 +315,18 @@ describe( 'deleting', function (): void {
 			->and( fn () => $fake->assertNothingDeleted() )->toThrow( AssertionFailedError::class );
 	} );
 
+	it( 'never reuses a deleted id for a new post', function (): void {
+		$fake   = FakeSocialNetwork::swap();
+		$client = $fake->client( SocialAccount::factory()->create() );
+
+		$client->delete( new PostReference( 'fake-1' ) );
+
+		$published = $client->publish( segment( 'Hello' ) );
+
+		expect( $published->reference->id )->toBe( 'fake-2' )
+			->and( $client->fetchPostMetrics( [ $published->reference ] ) )->toHaveKey( 'fake-2' );
+	} );
+
 	it( 'treats an unknown or repeated delete as success', function (): void {
 		$fake   = FakeSocialNetwork::swap();
 		$client = $fake->client( SocialAccount::factory()->create() );
@@ -286,7 +363,8 @@ describe( 'reads and auth', function (): void {
 		$deleted  = $client->publish( segment( 'Gone' ) )->reference;
 		$client->delete( $deleted );
 
-		$fake->withPostMetrics( 'elsewhere', new PostMetrics( likes: 9 ) );
+		$fake->withPostMetrics( 'elsewhere', new PostMetrics( likes: 9 ) )
+			->withPostMetrics( $deleted, new PostMetrics( likes: 4 ) );
 
 		$metrics = $client->fetchPostMetrics( [ $root, $deleted, new PostReference( 'elsewhere' ), new PostReference( 'unknown' ) ] );
 

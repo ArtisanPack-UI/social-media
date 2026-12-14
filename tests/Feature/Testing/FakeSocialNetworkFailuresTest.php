@@ -97,6 +97,22 @@ describe( 'scripted failures', function (): void {
 		$fake->assertPosted( 'One' )->assertNotPosted( 'Two' );
 	} );
 
+	it( 'keeps a landed failure for a reply that can land', function (): void {
+		$fake   = FakeSocialNetwork::swap()->failSegment( 1, FakeFailure::ambiguous( landed: true ) );
+		$client = $fake->client( SocialAccount::factory()->create() );
+		$root   = $client->publish( keyedSegment( 'a', 0, 'One' ) )->reference;
+		$ghost  = new PostReference( 'ghost' );
+
+		$missing = caught( fn () => $client->publishReply( keyedSegment( 'b', 1, 'Two' ), new ReplyContext( $ghost, $ghost ) ) );
+
+		expect( $missing )->toBeInstanceOf( RejectedException::class )
+			->and( $missing->httpStatus )->toBe( 404 )
+			->and( caught( fn () => $client->publishReply( keyedSegment( 'c', 1, 'Two' ), new ReplyContext( $root, $root ) ) ) )
+			->toBeInstanceOf( AmbiguousException::class );
+
+		$fake->assertThreadPosted( [ 'One', 'Two' ] );
+	} );
+
 	it( 'fails once by default, then answers normally', function (): void {
 		$fake   = FakeSocialNetwork::swap()->failSegment( 0, FakeFailure::rejected( retryable: true ) );
 		$client = $fake->client( SocialAccount::factory()->create() );
@@ -268,6 +284,21 @@ describe( 'idempotency', function (): void {
 		expect( $third->reference->id )->toBe( $second->reference->id );
 
 		$fake->assertPosted( 'Hello', 2 );
+	} );
+
+	it( 'returns a covered reply even after its parent is deleted', function (): void {
+		$fake   = FakeSocialNetwork::swap( Network::BLUESKY )->failSegment( 1, FakeFailure::ambiguous( landed: true ) );
+		$client = $fake->client( SocialAccount::factory()->create( [ 'network' => Network::BLUESKY ] ) );
+		$root   = $client->publish( keyedSegment( 'a', 0, 'One' ) )->reference;
+		$thread = new ReplyContext( $root, $root );
+
+		caught( fn () => $client->publishReply( keyedSegment( 'b', 1, 'Two' ), $thread ) );
+		$client->delete( $root );
+
+		$retried = $client->publishReply( keyedSegment( 'b', 1, 'Two' ), $thread );
+
+		expect( $retried->reference->id )->toBe( $fake->posts()[1]->id() )
+			->and( fn () => $client->publishReply( keyedSegment( 'c', 1, 'Three' ), $thread ) )->toThrow( RejectedException::class );
 	} );
 
 	it( 'keeps idempotency keys separate per account', function (): void {
