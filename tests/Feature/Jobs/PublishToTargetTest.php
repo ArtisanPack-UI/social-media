@@ -17,6 +17,8 @@ use ArtisanPackUI\SocialMedia\Models\SocialAccount;
 use ArtisanPackUI\SocialMedia\Models\SocialPost;
 use ArtisanPackUI\SocialMedia\Models\SocialPostTarget;
 use ArtisanPackUI\SocialMedia\Networks\Data\IdempotencyGuarantee;
+use ArtisanPackUI\SocialMedia\Networks\Data\PostReference;
+use ArtisanPackUI\SocialMedia\Networks\Data\PublishedPost;
 use ArtisanPackUI\SocialMedia\Publishing\TargetSender;
 use ArtisanPackUI\SocialMedia\Testing\FakeAuthPayload;
 use ArtisanPackUI\SocialMedia\Testing\FakeFailure;
@@ -45,6 +47,9 @@ afterEach( function (): void {
 /**
  * Runs PublishToTarget for a target, as a queue worker would.
  *
+ * A target waiting on a delayed retry runs when the retry is due: the clock
+ * moves to its `retry_at` first.
+ *
  * @param  SocialPostTarget  $target        The target.
  * @param  bool              $countAttempt  Whether the attempt counts.
  *
@@ -52,6 +57,12 @@ afterEach( function (): void {
  */
 function runTarget( SocialPostTarget $target, bool $countAttempt = true ): SocialPostTarget
 {
+	$retryAt = $target->fresh()?->retry_at;
+
+	if ( null !== $retryAt && $retryAt->greaterThan( CarbonImmutable::now( 'UTC' ) ) ) {
+		CarbonImmutable::setTestNow( $retryAt );
+	}
+
 	( new PublishToTarget( $target, $countAttempt ) )->handle( app( TargetSender::class ) );
 
 	return $target->fresh();
@@ -844,4 +855,48 @@ it( 'gives each run a timeout a minute under stale_minutes', function (): void {
 	config( [ 'social-media.publishing.stale_minutes' => 1 ] );
 
 	expect( ( new PublishToTarget( publishingTarget() ) )->timeout )->toBe( 60 );
+} );
+
+it( 'never lets a duplicate job jump a retry that isn\'t due yet', function (): void {
+	$target = publishingTarget();
+	forceStatus( $target, TargetStatus::Pending, [ 'retry_at' => CarbonImmutable::now( 'UTC' )->addMinutes( 5 ) ] );
+
+	( new PublishToTarget( $target ) )->handle( app( TargetSender::class ) );
+
+	expect( SocialMedia::publisher()->claimTarget( $target->fresh() ) )->toBeFalse()
+		->and( $target->fresh() )->status->toBe( TargetStatus::Pending )->attempts->toBe( 0 );
+	$this->fake->assertNothingPosted();
+
+	expect( runTarget( $target ) )->status->toBe( TargetStatus::Published )->attempts->toBe( 1 );
+} );
+
+it( 'completes a reaped target when the send the reaper gave up on lands after all', function (): void {
+	$target  = publishingTarget();
+	$segment = $target->segments()->firstOrFail();
+	SocialMedia::publisher()->claimTarget( $target );
+	SocialMedia::publisher()->startSegment( $segment );
+
+	CarbonImmutable::setTestNow( CarbonImmutable::now( 'UTC' )->addMinutes( 16 ) );
+	SocialMedia::publisher()->reapTarget( $target->fresh(), CarbonImmutable::now( 'UTC' )->subMinutes( 15 ) );
+
+	SocialMedia::publisher()->segmentPublished( $segment->fresh(), new PublishedPost(
+		new PostReference( id: 'late-1' ),
+		CarbonImmutable::now( 'UTC' ),
+	) );
+
+	expect( $target->fresh() )->status->toBe( TargetStatus::Published )->retry_at->toBeNull()
+		->and( $target->post->fresh()->status )->toBe( PostStatus::Published );
+
+	runTarget( $target );
+	$this->fake->assertNothingPosted();
+} );
+
+it( 'completes a claimed retry that finds every segment already published', function (): void {
+	$target = publishingTarget( [ 'One', 'Two' ] );
+	$target->segments()->update( [ 'status' => SegmentStatus::Published->value, 'external_post_id' => '1' ] );
+
+	expect( runTarget( $target ) )->status->toBe( TargetStatus::Published )
+		->and( $target->post->fresh()->status )->toBe( PostStatus::Published );
+
+	$this->fake->assertNothingPosted();
 } );

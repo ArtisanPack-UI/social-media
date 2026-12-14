@@ -460,25 +460,37 @@ class SocialPublisher
 	 *
 	 * Stamps `publishing_started_at`, clears `retry_at` and counts the
 	 * attempt, unless the previous attempt was rate-limited (rate limits don't
-	 * count as attempts).
+	 * count as attempts). A target whose `retry_at` is still ahead isn't
+	 * claimed: a duplicate job can't jump a backoff or a rate-limit wait, and
+	 * the delayed retry claims it when it's due.
 	 *
 	 * @since 1.0.0
 	 *
 	 * @param  SocialPostTarget  $target        The target.
 	 * @param  bool              $countAttempt  Whether this attempt counts towards `max_attempts`.
 	 *
-	 * @return bool Whether this caller claimed it.
+	 * @return bool Whether this caller claimed it. False when another worker got there first, or a retry isn't due yet.
 	 */
 	public function claimTarget( SocialPostTarget $target, bool $countAttempt = true ): bool
 	{
 		$claimed = false;
 
-		$this->atomically( [ $target ], function () use ( $target, $countAttempt, &$claimed ): void {
-			$claimed = $this->compareAndSet( $target, [ TargetStatus::Pending ], [
-				'status'                => TargetStatus::Publishing,
-				'publishing_started_at' => $this->now(),
-				'retry_at'              => null,
-			] );
+		$now = $this->now();
+		$due = $this->storedTime( $target, $now );
+
+		$this->atomically( [ $target ], function () use ( $target, $countAttempt, $now, $due, &$claimed ): void {
+			$claimed = $this->compareAndSet(
+				$target,
+				[ TargetStatus::Pending ],
+				[
+					'status'                => TargetStatus::Publishing,
+					'publishing_started_at' => $now,
+					'retry_at'              => null,
+				],
+				static fn ( $query ) => $query->where(
+					static fn ( $retry ) => $retry->whereNull( 'retry_at' )->orWhere( 'retry_at', '<=', $due ),
+				),
+			);
 
 			if ( $claimed && $countAttempt ) {
 				$target->newQuery()->whereKey( $target->getKey() )->toBase()->increment( 'attempts' );
@@ -737,7 +749,9 @@ class SocialPublisher
 	 * Records that a `publishing` segment exists on its network, and fires SegmentPublished.
 	 *
 	 * When it was the target's last unpublished segment, the target becomes
-	 * `published` (firing TargetPublished) and the post is rolled up.
+	 * `published` (firing TargetPublished) and the post is rolled up. That
+	 * includes a target the reaper returned to `pending` while this send was
+	 * still running.
 	 *
 	 * @since 1.0.0
 	 *
@@ -768,11 +782,7 @@ class SocialPublisher
 
 			$unpublished = $target->segments()->where( 'status', '!=', SegmentStatus::Published->value )->exists();
 
-			$completed = ! $unpublished && $this->compareAndSet( $target, [ TargetStatus::Publishing ], [
-				'status'                => TargetStatus::Published,
-				'published_at'          => $this->now(),
-				'publishing_started_at' => null,
-			] );
+			$completed = ! $unpublished && $this->compareAndSet( $target, [ TargetStatus::Publishing, TargetStatus::Pending ], $this->publishedTargetChanges() );
 		} );
 
 		$target->unsetRelation( 'segments' );
@@ -809,6 +819,36 @@ class SocialPublisher
 		} );
 
 		return $segment;
+	}
+
+	/**
+	 * Completes a target whose segments are all `published`, and fires TargetPublished.
+	 *
+	 * For a claimed retry that finds every segment already published, as
+	 * happens when a send the reaper gave up on landed after all. Works from
+	 * `publishing` or `pending`, and rolls up the post.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget  $target  The target.
+	 *
+	 * @return bool Whether this caller completed it. False when a segment isn't published, or the target is already finished.
+	 */
+	public function completeTarget( SocialPostTarget $target ): bool
+	{
+		if ( $target->segments()->where( 'status', '!=', SegmentStatus::Published->value )->exists() ) {
+			return false;
+		}
+
+		if ( ! $this->compareAndSet( $target, [ TargetStatus::Publishing, TargetStatus::Pending ], $this->publishedTargetChanges() ) ) {
+			return false;
+		}
+
+		$target->unsetRelation( 'segments' );
+		Event::dispatch( new TargetPublished( $target ) );
+		$this->rollUp( $target->post );
+
+		return true;
 	}
 
 	/**
@@ -888,6 +928,23 @@ class SocialPublisher
 			[],
 			static fn ( $query ) => $query->where( $post->getUpdatedAtColumn(), '<', $cutoff ),
 		);
+	}
+
+	/**
+	 * Builds the changes that move a target to `published`.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return array<string, mixed> The changes.
+	 */
+	protected function publishedTargetChanges(): array
+	{
+		return [
+			'status'                => TargetStatus::Published,
+			'published_at'          => $this->now(),
+			'publishing_started_at' => null,
+			'retry_at'              => null,
+		];
 	}
 
 	/**

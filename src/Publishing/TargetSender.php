@@ -92,8 +92,9 @@ class TargetSender
 	/**
 	 * Validates, claims and sends a `pending` target.
 	 *
-	 * Does nothing when the target isn't `pending` or its post isn't
-	 * `publishing`, as happens when a duplicate job arrives late.
+	 * Does nothing when the target isn't `pending`, its post isn't
+	 * `publishing`, or its `retry_at` is still ahead, as happens when a
+	 * duplicate job arrives late or early.
 	 *
 	 * @since 1.0.0
 	 *
@@ -107,6 +108,10 @@ class TargetSender
 		$target->refresh();
 
 		if ( TargetStatus::Pending !== $target->status || PostStatus::Publishing !== $target->post->status ) {
+			return;
+		}
+
+		if ( null !== $target->retry_at && $target->retry_at->greaterThan( CarbonImmutable::now( 'UTC' ) ) ) {
 			return;
 		}
 
@@ -154,7 +159,8 @@ class TargetSender
 	 *
 	 * The claim is renewed before each segment. When the reaper has taken the
 	 * target back in the meantime, this worker stops and leaves it to the job
-	 * the reaper dispatched.
+	 * the reaper dispatched. A retry that finds every segment already
+	 * published completes the target.
 	 *
 	 * @since 1.0.0
 	 *
@@ -257,6 +263,8 @@ class TargetSender
 			$this->publisher->segmentPublished( $segment, $published );
 			$references[ $index ] = $published->reference;
 		}
+
+		$this->publisher->completeTarget( $target );
 	}
 
 	/**

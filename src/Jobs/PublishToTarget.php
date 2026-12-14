@@ -54,7 +54,7 @@ class PublishToTarget implements ShouldQueue
 	public bool $deleteWhenMissingModels = true;
 
 	/**
-	 * The most seconds one run may take: a minute less than `stale_minutes`, and at least a minute.
+	 * The most seconds one run may take: a minute less than `stale_minutes`, which is at least 2.
 	 *
 	 * The claim is renewed before each segment, so this bounds a single
 	 * segment's send. A worker killed by it leaves the target `publishing`,

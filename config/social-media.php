@@ -83,7 +83,8 @@ return [
 	| grace_minutes:               how late a due post may still be sent before
 	|                              it becomes `missed`.
 	| stale_minutes:               how long a send may stay in flight before the
-	|                              reaper treats it as abandoned.
+	|                              reaper treats it as abandoned. At least 2: a
+	|                              send times out a minute before this.
 	| max_attempts:                send attempts per target, per round of retries.
 	| backoff_seconds:             the delays before attempts 2, 3 and so on.
 	| max_rate_limit_wait_minutes: the longest a target waits out a rate limit
