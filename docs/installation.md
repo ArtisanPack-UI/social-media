@@ -7,7 +7,7 @@ menu_order: 20
 
 ## Requirements
 
-- PHP 8.2 or newer
+- PHP 8.3 or newer
 - Laravel 12 or 13
 
 ## Install with Composer

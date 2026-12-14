@@ -17,7 +17,7 @@ A social media publishing engine for Laravel. It connects Mastodon, Bluesky and 
 
 ## Requirements
 
-- PHP 8.2 or newer
+- PHP 8.3 or newer
 - Laravel 12 or 13
 
 ## Quick install
