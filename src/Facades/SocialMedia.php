@@ -21,6 +21,7 @@ use Illuminate\Support\Facades\Facade;
  * @method static \ArtisanPackUI\SocialMedia\Networks\NetworkRegistry networks() Gets the network driver registry.
  * @method static \ArtisanPackUI\SocialMedia\Networks\Capabilities\ContentValidator validator() Gets the content validator.
  * @method static \ArtisanPackUI\SocialMedia\Publishing\SocialPublisher publisher() Gets the publisher, which owns every status transition.
+ * @method static \ArtisanPackUI\SocialMedia\Publishing\PublishingStatus status() Gets whether the scheduler and a queue worker are running.
  * @method static \ArtisanPackUI\SocialMedia\Testing\FakeSocialNetwork fake( string $network = 'fake' ) Replaces a network with a fake for testing.
  *
  * @see \ArtisanPackUI\SocialMedia\SocialMedia

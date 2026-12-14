@@ -8,6 +8,7 @@ use ArtisanPackUI\SocialMedia\Enums\PostStatus;
 use ArtisanPackUI\SocialMedia\Enums\SegmentStatus;
 use ArtisanPackUI\SocialMedia\Enums\TargetErrorKind;
 use ArtisanPackUI\SocialMedia\Enums\TargetStatus;
+use ArtisanPackUI\SocialMedia\Events\SegmentPublished;
 use ArtisanPackUI\SocialMedia\Events\TargetFailed;
 use ArtisanPackUI\SocialMedia\Events\TargetSkipped;
 use ArtisanPackUI\SocialMedia\Facades\SocialMedia;
@@ -189,7 +190,8 @@ it( 'retries a retryable rejection with backoff, then fails after the last attem
 	expect( $target )
 		->status->toBe( TargetStatus::Pending )
 		->attempts->toBe( 1 )
-		->publishing_started_at->toBeNull();
+		->publishing_started_at->toBeNull()
+		->and( $target->retry_at->toIso8601String() )->toBe( '2026-12-14T12:01:00+00:00' );
 	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Pending ] );
 
 	Bus::assertDispatched( PublishToTarget::class, static fn ( PublishToTarget $job ): bool => 60 === $job->delay && $job->countAttempt );
@@ -230,14 +232,16 @@ it( 'waits out a rate limit until its retry time without counting the attempt', 
 
 	$target = runTarget( $target );
 
-	expect( $target )->status->toBe( TargetStatus::Pending )->attempts->toBe( 1 );
+	expect( $target )->status->toBe( TargetStatus::Pending )->attempts->toBe( 1 )
+		->and( $target->retry_at->equalTo( $retryAt ) )->toBeTrue();
 	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Pending ] );
 
 	Bus::assertDispatched( PublishToTarget::class, static fn ( PublishToTarget $job ): bool => ! $job->countAttempt && $retryAt->equalTo( $job->delay ) );
 
 	expect( runTarget( $target, countAttempt: false ) )
 		->status->toBe( TargetStatus::Published )
-		->attempts->toBe( 1 );
+		->attempts->toBe( 1 )
+		->retry_at->toBeNull();
 } );
 
 it( 'never exhausts a target through rate limits alone', function (): void {
@@ -805,4 +809,39 @@ it( 'publishes end to end on a sync queue', function (): void {
 
 	$this->fake->assertThreadPosted( [ 'One', 'Two' ] );
 	$this->fake->assertPosted( 'Solo', 1 );
+} );
+
+it( 'renews its claim before each segment, so a long thread never looks stale', function (): void {
+	$target = publishingTarget( [ 'One', 'Two' ] );
+	SocialMedia::publisher()->claimTarget( $target );
+
+	CarbonImmutable::setTestNow( CarbonImmutable::now( 'UTC' )->addMinutes( 20 ) );
+
+	expect( SocialMedia::publisher()->renewClaim( $target ) )->toBeTrue()
+		->and( $target->fresh()->publishing_started_at->toIso8601String() )->toBe( '2026-12-14T12:20:00+00:00' );
+} );
+
+it( 'stops sending once the reaper has taken its target back mid-thread', function (): void {
+	$target = publishingTarget( [ 'One', 'Two' ] );
+
+	Event::listen( SegmentPublished::class, static function () use ( $target ): void {
+		CarbonImmutable::setTestNow( CarbonImmutable::now( 'UTC' )->addMinutes( 16 ) );
+
+		$reaped = SocialPostTarget::query()->findOrFail( $target->getKey() );
+		SocialMedia::publisher()->reapTarget( $reaped, CarbonImmutable::now( 'UTC' )->subMinutes( 15 ) );
+		SocialMedia::publisher()->claimTarget( $reaped );
+	} );
+
+	runTarget( $target );
+
+	$this->fake->assertPosted( 'One', 1 )->assertNotPosted( 'Two' );
+	expect( $target->fresh()->status )->toBe( TargetStatus::Publishing );
+} );
+
+it( 'gives each run a timeout a minute under stale_minutes', function (): void {
+	expect( ( new PublishToTarget( publishingTarget() ) )->timeout )->toBe( 840 );
+
+	config( [ 'social-media.publishing.stale_minutes' => 1 ] );
+
+	expect( ( new PublishToTarget( publishingTarget() ) )->timeout )->toBe( 60 );
 } );

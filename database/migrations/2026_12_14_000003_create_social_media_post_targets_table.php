@@ -40,6 +40,7 @@ return new class extends Migration {
 			$table->string( 'error_kind', 32 )->nullable();
 			$table->unsignedSmallInteger( 'attempts' )->default( 0 );
 			$table->dateTime( 'publishing_started_at' )->nullable();
+			$table->dateTime( 'retry_at' )->nullable();
 			$table->dateTime( 'published_at' )->nullable();
 			$table->dateTime( 'created_at' )->nullable();
 			$table->dateTime( 'updated_at' )->nullable();

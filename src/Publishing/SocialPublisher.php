@@ -314,6 +314,7 @@ class SocialPublisher
 					'error'                 => null,
 					'error_kind'            => null,
 					'publishing_started_at' => null,
+					'retry_at'              => null,
 				];
 			} );
 
@@ -457,8 +458,9 @@ class SocialPublisher
 	/**
 	 * Claims a `pending` target for sending: `pending` → `publishing`.
 	 *
-	 * Stamps `publishing_started_at` and counts the attempt, unless the
-	 * previous attempt was rate-limited (rate limits don't count as attempts).
+	 * Stamps `publishing_started_at`, clears `retry_at` and counts the
+	 * attempt, unless the previous attempt was rate-limited (rate limits don't
+	 * count as attempts).
 	 *
 	 * @since 1.0.0
 	 *
@@ -475,6 +477,7 @@ class SocialPublisher
 			$claimed = $this->compareAndSet( $target, [ TargetStatus::Pending ], [
 				'status'                => TargetStatus::Publishing,
 				'publishing_started_at' => $this->now(),
+				'retry_at'              => null,
 			] );
 
 			if ( $claimed && $countAttempt ) {
@@ -484,6 +487,36 @@ class SocialPublisher
 		} );
 
 		return $claimed;
+	}
+
+	/**
+	 * Renews a worker's claim on a `publishing` target before it sends the next segment.
+	 *
+	 * A compare-and-set on the status and on the `publishing_started_at` the
+	 * worker holds, which it moves to now. A long thread therefore never looks
+	 * stale to the reaper while its worker is alive, and a worker whose target
+	 * the reaper took back learns so before it sends anything more.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget  $target  The target, as this worker claimed it.
+	 *
+	 * @return bool Whether the worker still holds the claim.
+	 */
+	public function renewClaim( SocialPostTarget $target ): bool
+	{
+		$held = $target->getAttributes()['publishing_started_at'] ?? null;
+
+		if ( null === $held ) {
+			return false;
+		}
+
+		return $this->compareAndSet(
+			$target,
+			[ TargetStatus::Publishing ],
+			[ 'publishing_started_at' => $this->now() ],
+			static fn ( $query ) => $query->where( 'publishing_started_at', $held ),
+		);
 	}
 
 	/**
@@ -507,6 +540,7 @@ class SocialPublisher
 				'status'     => TargetStatus::Skipped,
 				'error'      => $error,
 				'error_kind' => TargetErrorKind::Rejected,
+				'retry_at'   => null,
 			];
 		} );
 
@@ -519,23 +553,54 @@ class SocialPublisher
 	/**
 	 * Returns a `publishing` target to `pending` after a retryable failure. Fires no event.
 	 *
+	 * The retry's due time is stored in `retry_at`, so the stuck-post reaper
+	 * leaves the target alone while it waits out a backoff or a rate limit.
+	 *
 	 * @since 1.0.0
 	 *
-	 * @param  SocialPostTarget  $target  The target.
+	 * @param  SocialPostTarget        $target   The target.
+	 * @param  DateTimeInterface|null  $retryAt  When the delayed retry is due, or null for now.
 	 *
 	 * @throws IllegalTransitionException When the target isn't `publishing`.
 	 *
 	 * @return SocialPostTarget The target, now `pending`.
 	 */
-	public function requeueTarget( SocialPostTarget $target ): SocialPostTarget
+	public function requeueTarget( SocialPostTarget $target, ?DateTimeInterface $retryAt = null ): SocialPostTarget
 	{
-		$this->transition( $target, 'requeueTarget', function ( TargetStatus $status ) use ( $target ): array {
+		$retryAt = null === $retryAt ? $this->now() : CarbonImmutable::instance( $retryAt )->utc();
+
+		$this->transition( $target, 'requeueTarget', function ( TargetStatus $status ) use ( $target, $retryAt ): array {
 			$this->allow( $target, $status, 'requeueTarget', [ TargetStatus::Publishing ] );
 
-			return [ 'status' => TargetStatus::Pending, 'publishing_started_at' => null ];
+			return [ 'status' => TargetStatus::Pending, 'publishing_started_at' => null, 'retry_at' => $retryAt ];
 		} );
 
 		return $target;
+	}
+
+	/**
+	 * Returns a stuck `publishing` target to `pending` for the reaper. Fires no event.
+	 *
+	 * A compare-and-set on the status and on `publishing_started_at`, so a
+	 * target that a new worker claimed since the reaper read it is left alone.
+	 * `retry_at` is set to now, so the stuck-post reaper doesn't dispatch it
+	 * again while the reaper's own job waits in the queue.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget   $target         The target.
+	 * @param  DateTimeInterface  $startedBefore  The stale cutoff: the claim must be older than this.
+	 *
+	 * @return bool Whether this caller reset it.
+	 */
+	public function reapTarget( SocialPostTarget $target, DateTimeInterface $startedBefore ): bool
+	{
+		return $this->compareAndSet(
+			$target,
+			[ TargetStatus::Publishing ],
+			[ 'status' => TargetStatus::Pending, 'publishing_started_at' => null, 'retry_at' => $this->now() ],
+			$this->startedBefore( $target, $startedBefore ),
+		);
 	}
 
 	/**
@@ -558,40 +623,67 @@ class SocialPublisher
 	 */
 	public function failTarget( SocialPostTarget $target, TargetErrorKind $kind, string $error, ?SocialPostSegment $segment = null ): SocialPostTarget
 	{
-		if ( null !== $segment && (int) $segment->social_post_target_id !== (int) $target->getKey() ) {
-			throw new InvalidArgumentException( 'The segment belongs to another target.' );
-		}
+		$this->requireOwnSegment( $target, $segment );
 
-		$this->atomically( array_filter( [ $target, $segment ] ), function () use ( $target, $kind, $error, $segment ): void {
+		$this->atomically( array_values( array_filter( [ $target, $segment ] ) ), function () use ( $target, $kind, $error, $segment ): void {
 			$this->transition( $target, 'failTarget', function ( TargetStatus $status ) use ( $target, $kind, $error ): array {
 				$this->allow( $target, $status, 'failTarget', [ TargetStatus::Publishing ] );
 
-				return [
-					'status'                => TargetStatus::Failed,
-					'error'                 => $error,
-					'error_kind'            => $kind,
-					'publishing_started_at' => null,
-				];
+				return $this->failedTargetChanges( $kind, $error );
 			} );
 
-			if ( null !== $segment ) {
-				$this->transition( $segment, 'failTarget', function ( SegmentStatus $status ) use ( $segment ): array {
-					$this->allow( $segment, $status, 'failTarget', [ SegmentStatus::Pending, SegmentStatus::Publishing ] );
+			$this->failSegment( $segment );
+		} );
 
-					return [ 'status' => SegmentStatus::Failed ];
-				} );
+		$this->announceFailure( $target, $kind );
+
+		return $target;
+	}
+
+	/**
+	 * Fails a stuck `publishing` target for the reaper, and fires TargetFailed.
+	 *
+	 * Like failTarget(), but a compare-and-set on `publishing_started_at` as
+	 * well, so a target that a new worker claimed since the reaper read it is
+	 * left alone.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget        $target         The target.
+	 * @param  DateTimeInterface       $startedBefore  The stale cutoff: the claim must be older than this.
+	 * @param  TargetErrorKind         $kind           Why it failed.
+	 * @param  string                  $error          The message, ready to display.
+	 * @param  SocialPostSegment|null  $segment        The segment that was being sent, if any.
+	 *
+	 * @throws IllegalTransitionException When the segment isn't `pending` or `publishing`.
+	 * @throws InvalidArgumentException   When the segment belongs to another target.
+	 *
+	 * @return bool Whether this caller failed it.
+	 */
+	public function failStuckTarget( SocialPostTarget $target, DateTimeInterface $startedBefore, TargetErrorKind $kind, string $error, ?SocialPostSegment $segment = null ): bool
+	{
+		$this->requireOwnSegment( $target, $segment );
+
+		$failed = false;
+
+		$this->atomically( array_values( array_filter( [ $target, $segment ] ) ), function () use ( $target, $startedBefore, $kind, $error, $segment, &$failed ): void {
+			$failed = $this->compareAndSet(
+				$target,
+				[ TargetStatus::Publishing ],
+				$this->failedTargetChanges( $kind, $error ),
+				$this->startedBefore( $target, $startedBefore ),
+			);
+
+			if ( $failed ) {
+				$this->failSegment( $segment );
 			}
 		} );
 
-		$target->unsetRelation( 'segments' );
+		if ( $failed ) {
+			$this->announceFailure( $target, $kind );
+		}
 
-		$total     = $target->segments()->count();
-		$published = $target->segments()->where( 'status', SegmentStatus::Published->value )->count();
-
-		Event::dispatch( new TargetFailed( $target, $kind, $published, $total ) );
-		$this->rollUp( $target->post );
-
-		return $target;
+		return $failed;
 	}
 
 	/**
@@ -759,6 +851,134 @@ class SocialPublisher
 		} );
 
 		return $outcome;
+	}
+
+	/**
+	 * Marks a stuck `publishing` post as handled by the reaper, by moving its `updated_at` to now.
+	 *
+	 * A compare-and-set on the status and on `updated_at`, so of several
+	 * concurrent reaper runs only one acts on the post, and the next run waits
+	 * another `stale_minutes` before it looks again.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPost         $post           The post.
+	 * @param  DateTimeInterface  $updatedBefore  The stale cutoff: `updated_at` must be older than this.
+	 *
+	 * @return bool Whether this caller won.
+	 */
+	public function touchStuckPost( SocialPost $post, DateTimeInterface $updatedBefore ): bool
+	{
+		$cutoff = $this->storedTime( $post, CarbonImmutable::instance( $updatedBefore )->utc() );
+
+		return $this->compareAndSet(
+			$post,
+			[ PostStatus::Publishing ],
+			[],
+			static fn ( $query ) => $query->where( $post->getUpdatedAtColumn(), '<', $cutoff ),
+		);
+	}
+
+	/**
+	 * Builds the changes that move a target to `failed`.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  TargetErrorKind  $kind   Why it failed.
+	 * @param  string           $error  The message, ready to display.
+	 *
+	 * @return array<string, mixed> The changes.
+	 */
+	protected function failedTargetChanges( TargetErrorKind $kind, string $error ): array
+	{
+		return [
+			'status'                => TargetStatus::Failed,
+			'error'                 => $error,
+			'error_kind'            => $kind,
+			'publishing_started_at' => null,
+			'retry_at'              => null,
+		];
+	}
+
+	/**
+	 * Fails the segment that was being sent when its target failed, if any.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostSegment|null  $segment  The segment.
+	 *
+	 * @throws IllegalTransitionException When the segment isn't `pending` or `publishing`.
+	 *
+	 * @return void
+	 */
+	protected function failSegment( ?SocialPostSegment $segment ): void
+	{
+		if ( null === $segment ) {
+			return;
+		}
+
+		$this->transition( $segment, 'failTarget', function ( SegmentStatus $status ) use ( $segment ): array {
+			$this->allow( $segment, $status, 'failTarget', [ SegmentStatus::Pending, SegmentStatus::Publishing ] );
+
+			return [ 'status' => SegmentStatus::Failed ];
+		} );
+	}
+
+	/**
+	 * Fires TargetFailed for a target that just failed, and rolls up its post.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget  $target  The target, now `failed`.
+	 * @param  TargetErrorKind   $kind    Why it failed.
+	 *
+	 * @return void
+	 */
+	protected function announceFailure( SocialPostTarget $target, TargetErrorKind $kind ): void
+	{
+		$target->unsetRelation( 'segments' );
+
+		$total     = $target->segments()->count();
+		$published = $target->segments()->where( 'status', SegmentStatus::Published->value )->count();
+
+		Event::dispatch( new TargetFailed( $target, $kind, $published, $total ) );
+		$this->rollUp( $target->post );
+	}
+
+	/**
+	 * Throws unless the segment, when given, belongs to the target.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget        $target   The target.
+	 * @param  SocialPostSegment|null  $segment  The segment.
+	 *
+	 * @throws InvalidArgumentException When it belongs to another target.
+	 *
+	 * @return void
+	 */
+	protected function requireOwnSegment( SocialPostTarget $target, ?SocialPostSegment $segment ): void
+	{
+		if ( null !== $segment && (int) $segment->social_post_target_id !== (int) $target->getKey() ) {
+			throw new InvalidArgumentException( 'The segment belongs to another target.' );
+		}
+	}
+
+	/**
+	 * Builds the query constraint that a target's claim is older than a cutoff.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget   $target  The target.
+	 * @param  DateTimeInterface  $cutoff  The cutoff.
+	 *
+	 * @return Closure The constraint, given the query.
+	 */
+	protected function startedBefore( SocialPostTarget $target, DateTimeInterface $cutoff ): Closure
+	{
+		$cutoff = $this->storedTime( $target, CarbonImmutable::instance( $cutoff )->utc() );
+
+		return static fn ( $query ) => $query->where( 'publishing_started_at', '<', $cutoff );
 	}
 
 	/**

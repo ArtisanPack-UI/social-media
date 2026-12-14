@@ -16,9 +16,11 @@ declare( strict_types=1 );
 namespace ArtisanPackUI\SocialMedia;
 
 use ArtisanPackUI\SocialMedia\Accounts\AccountCredentials;
+use ArtisanPackUI\SocialMedia\Console\Commands\PublishDueCommand;
 use ArtisanPackUI\SocialMedia\Contracts\PublishingGate;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
 use ArtisanPackUI\SocialMedia\Publishing\PublishingSettings;
+use ArtisanPackUI\SocialMedia\Publishing\PublishingStatus;
 use ArtisanPackUI\SocialMedia\Publishing\SocialPublisher;
 use ArtisanPackUI\SocialMedia\Support\OpenPublishingGate;
 use Illuminate\Contracts\Foundation\Application;
@@ -26,7 +28,7 @@ use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
 
 /**
- * Registers the package's configuration, migrations and container bindings.
+ * Registers the package's configuration, migrations, commands and container bindings.
  *
  * @package    ArtisanPack_UI
  * @subpackage SocialMedia
@@ -48,6 +50,7 @@ class SocialMediaServiceProvider extends ServiceProvider
 
 		$this->app->singleton( NetworkRegistry::class );
 		$this->app->singleton( PublishingSettings::class );
+		$this->app->singleton( PublishingStatus::class );
 		$this->app->singleton( SocialPublisher::class );
 		$this->app->singleton( SocialMedia::class );
 		$this->app->singleton( AccountCredentials::class );
@@ -56,7 +59,7 @@ class SocialMediaServiceProvider extends ServiceProvider
 	}
 
 	/**
-	 * Loads the package migrations and registers the publishable files.
+	 * Loads the package migrations, and registers the console commands and publishable files.
 	 *
 	 * The migrations run with the host's own `php artisan migrate`; publishing
 	 * them is only needed to customise them.
@@ -70,6 +73,10 @@ class SocialMediaServiceProvider extends ServiceProvider
 		$this->loadMigrationsFrom( $this->packagePath( 'database/migrations' ) );
 
 		if ( $this->app->runningInConsole() ) {
+			$this->commands( [
+				PublishDueCommand::class,
+			] );
+
 			$this->publishes( [
 				$this->packagePath( 'config/social-media.php' ) => config_path( 'social-media.php' ),
 			], 'social-media-config' );

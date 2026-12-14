@@ -14,6 +14,7 @@ declare( strict_types=1 );
 namespace ArtisanPackUI\SocialMedia\Jobs;
 
 use ArtisanPackUI\SocialMedia\Models\SocialPostTarget;
+use ArtisanPackUI\SocialMedia\Publishing\PublishingSettings;
 use ArtisanPackUI\SocialMedia\Publishing\TargetSender;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -53,6 +54,19 @@ class PublishToTarget implements ShouldQueue
 	public bool $deleteWhenMissingModels = true;
 
 	/**
+	 * The most seconds one run may take: a minute less than `stale_minutes`, and at least a minute.
+	 *
+	 * The claim is renewed before each segment, so this bounds a single
+	 * segment's send. A worker killed by it leaves the target `publishing`,
+	 * for the reaper to resolve with the re-send rule.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var int
+	 */
+	public int $timeout;
+
+	/**
 	 * Creates the job on the package's queue.
 	 *
 	 * @since 1.0.0
@@ -62,6 +76,8 @@ class PublishToTarget implements ShouldQueue
 	 */
 	public function __construct( public SocialPostTarget $target, public bool $countAttempt = true )
 	{
+		$this->timeout = max( 60, app( PublishingSettings::class )->staleMinutes() * 60 - 60 );
+
 		$this->onConnection( config( 'social-media.queue.connection' ) );
 		$this->onQueue( config( 'social-media.queue.name' ) );
 	}

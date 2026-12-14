@@ -47,6 +47,22 @@ return [
 
 	/*
 	|--------------------------------------------------------------------------
+	| Cache store
+	|--------------------------------------------------------------------------
+	|
+	| Where the package keeps its bookkeeping: the "scheduler seen" and
+	| "worker seen" stamps, the markers that stop social-media:publish-due
+	| from dispatching a post twice, and the heartbeat job's lock. Use a store
+	| that supports atomic locks and is shared by every server that runs the
+	| scheduler or a worker, such as redis or database; the `array` store
+	| forgets everything between runs. Null uses the default.
+	|
+	*/
+
+	'cache_store' => env( 'SOCIAL_CACHE_STORE' ),
+
+	/*
+	|--------------------------------------------------------------------------
 	| Publishing gate
 	|--------------------------------------------------------------------------
 	|

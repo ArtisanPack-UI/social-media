@@ -1,0 +1,210 @@
+<?php
+
+/**
+ * PublishDueCommand.
+ *
+ * @package    ArtisanPack_UI
+ * @subpackage SocialMedia
+ *
+ * @since      1.0.0
+ */
+
+declare( strict_types=1 );
+
+namespace ArtisanPackUI\SocialMedia\Console\Commands;
+
+use ArtisanPackUI\SocialMedia\Contracts\PublishingGate;
+use ArtisanPackUI\SocialMedia\Enums\PostStatus;
+use ArtisanPackUI\SocialMedia\Jobs\PublishSocialPost;
+use ArtisanPackUI\SocialMedia\Jobs\RecordWorkerHeartbeat;
+use ArtisanPackUI\SocialMedia\Models\SocialPost;
+use ArtisanPackUI\SocialMedia\Publishing\PublishingStatus;
+use ArtisanPackUI\SocialMedia\Publishing\Reaper;
+use ArtisanPackUI\SocialMedia\Publishing\SocialPublisher;
+use Carbon\CarbonImmutable;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Bus;
+use Throwable;
+
+/**
+ * The per-minute command that drives scheduled publishing.
+ *
+ * Schedule it every minute in the host application:
+ *
+ *     Schedule::command( 'social-media:publish-due' )->everyMinute();
+ *
+ * Each run, in order: stamps "scheduler seen"; runs the reaper; moves
+ * `scheduled` posts past their grace window to `missed`; dispatches
+ * PublishSocialPost for the due ones while the publishing gate is open; and
+ * queues the worker heartbeat. Every time is compared in UTC.
+ *
+ * It's safe to run concurrently. Each due post is dispatched once per
+ * `stale_minutes` through an atomic cache `add`, and the job's claim is a
+ * compare-and-set, so even a duplicate dispatch can't send a post twice.
+ *
+ * @package    ArtisanPack_UI
+ * @subpackage SocialMedia
+ *
+ * @since      1.0.0
+ */
+class PublishDueCommand extends Command
+{
+	/**
+	 * The command's signature.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var string
+	 */
+	protected $signature = 'social-media:publish-due';
+
+	/**
+	 * The command's description.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var string
+	 */
+	protected $description = 'Dispatch due social posts, mark late ones missed, and recover stuck sends';
+
+	/**
+	 * Runs the command.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPublisher   $publisher  The publisher.
+	 * @param  Reaper            $reaper     The reaper.
+	 * @param  PublishingGate    $gate       The host's publishing gate.
+	 * @param  PublishingStatus  $status     The scheduler and worker stamps.
+	 *
+	 * @return int The exit code.
+	 */
+	public function handle( SocialPublisher $publisher, Reaper $reaper, PublishingGate $gate, PublishingStatus $status ): int
+	{
+		$status->markSchedulerSeen();
+
+		$reaped = $reaper->reap();
+		$missed = $this->markMissed( $publisher );
+		$gated  = $gate->check();
+
+		if ( $gated->isOpen() ) {
+			$dispatched = $this->dispatchDue( $publisher );
+		} else {
+			$dispatched = 0;
+
+			$this->components->warn( sprintf( 'Publishing is paused: %s', (string) $gated->reason() ) );
+		}
+
+		RecordWorkerHeartbeat::dispatch();
+
+		$this->components->info( sprintf(
+			'Dispatched %d due, %d missed; reaper requeued %d, failed %d, re-dispatched %d and rolled up %d.',
+			$dispatched,
+			$missed,
+			$reaped['requeued'],
+			$reaped['failed'],
+			$reaped['redispatched'],
+			$reaped['rolled_up'],
+		) );
+
+		return self::SUCCESS;
+	}
+
+	/**
+	 * Moves every `scheduled` post past its grace window to `missed`, firing PostMissed for each.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPublisher  $publisher  The publisher.
+	 *
+	 * @return int How many posts became `missed`.
+	 */
+	protected function markMissed( SocialPublisher $publisher ): int
+	{
+		$cutoff = $this->now()->subMinutes( $publisher->settings()->graceMinutes() );
+		$missed = 0;
+
+		$this->scheduledBefore( $cutoff, '<' )->each( function ( SocialPost $post ) use ( $publisher, &$missed ): void {
+			try {
+				$missed += $publisher->markMissedIfLate( $post ) ? 1 : 0;
+			} catch ( Throwable $exception ) {
+				report( $exception );
+			}
+		} );
+
+		return $missed;
+	}
+
+	/**
+	 * Dispatches PublishSocialPost for every `scheduled` post whose time has arrived.
+	 *
+	 * A post is dispatched only when this run wins an atomic cache `add` on a
+	 * key made of its id and due time. The key lasts `stale_minutes`, so a
+	 * dispatch that never ran is retried after that, and a rescheduled post
+	 * gets a new key. A dispatch that throws releases its key at once, so the
+	 * next run tries again.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPublisher  $publisher  The publisher.
+	 *
+	 * @return int How many posts were dispatched.
+	 */
+	protected function dispatchDue( SocialPublisher $publisher ): int
+	{
+		$cache      = PublishingStatus::cache();
+		$ttl        = max( 1, $publisher->settings()->staleMinutes() ) * 60;
+		$dispatched = 0;
+
+		$this->scheduledBefore( $this->now(), '<=' )->each( function ( SocialPost $post ) use ( $cache, $ttl, &$dispatched ): void {
+			$key = sprintf( 'social-media:dispatched:%d:%d', $post->getKey(), $post->scheduled_at->getTimestamp() );
+
+			if ( ! $cache->add( $key, true, $ttl ) ) {
+				return;
+			}
+
+			try {
+				Bus::dispatch( new PublishSocialPost( $post ) );
+			} catch ( Throwable $exception ) {
+				$cache->forget( $key );
+				report( $exception );
+
+				return;
+			}
+
+			$dispatched++;
+		} );
+
+		return $dispatched;
+	}
+
+	/**
+	 * Queries the `scheduled` posts due before a time, through `sm_posts_status_scheduled_index`.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  CarbonImmutable  $time      The time.
+	 * @param  string           $operator  `<` or `<=`.
+	 *
+	 * @return iterable<int, SocialPost> The posts, read in chunks.
+	 */
+	protected function scheduledBefore( CarbonImmutable $time, string $operator ): iterable
+	{
+		return SocialPost::query()
+			->where( 'status', PostStatus::Scheduled->value )
+			->where( 'scheduled_at', $operator, $time->format( ( new SocialPost() )->getDateFormat() ) )
+			->lazyById( 100 );
+	}
+
+	/**
+	 * Gets the current time in UTC.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return CarbonImmutable The current time.
+	 */
+	protected function now(): CarbonImmutable
+	{
+		return CarbonImmutable::instance( now( 'UTC' ) )->utc();
+	}
+}
