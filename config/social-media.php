@@ -3,7 +3,7 @@
 /**
  * Social media package configuration.
  *
- * Later issues add their own keys here (networks, publishing, media).
+ * Later issues add their own keys here (publishing, media).
  *
  * @package    ArtisanPack_UI
  * @subpackage SocialMedia
@@ -12,6 +12,21 @@
  */
 
 return [
+
+	/*
+	|--------------------------------------------------------------------------
+	| Networks
+	|--------------------------------------------------------------------------
+	|
+	| The network drivers the package can publish to, as key => driver class.
+	| The key is what accounts store in their `network` column, and each class
+	| implements ArtisanPackUI\SocialMedia\Networks\Contracts\NetworkDriver.
+	| Drivers can also be registered at runtime with
+	| SocialMedia::networks()->extend( $key, $factory ).
+	|
+	*/
+
+	'networks' => [],
 
 	/*
 	|--------------------------------------------------------------------------

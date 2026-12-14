@@ -18,6 +18,8 @@ use Illuminate\Support\Facades\Facade;
 /**
  * Static access to the SocialMedia class.
  *
+ * @method static \ArtisanPackUI\SocialMedia\Networks\NetworkRegistry networks() Gets the network driver registry.
+ *
  * @see \ArtisanPackUI\SocialMedia\SocialMedia
  *
  * @package    ArtisanPack_UI

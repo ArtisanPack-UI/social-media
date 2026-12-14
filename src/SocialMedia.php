@@ -13,11 +13,13 @@ declare( strict_types=1 );
 
 namespace ArtisanPackUI\SocialMedia;
 
+use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
+
 /**
  * Entry point for the social media package, reached through the SocialMedia facade.
  *
- * Its public methods arrive with the issues that need them, starting with the
- * network registry (#27) and the media resolver (#13).
+ * Its public methods arrive with the issues that need them; the media resolver
+ * comes with #13.
  *
  * @package    ArtisanPack_UI
  * @subpackage SocialMedia
@@ -26,4 +28,26 @@ namespace ArtisanPackUI\SocialMedia;
  */
 class SocialMedia
 {
+	/**
+	 * Creates the entry point.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  NetworkRegistry  $networks  The network driver registry.
+	 */
+	public function __construct( protected NetworkRegistry $networks )
+	{
+	}
+
+	/**
+	 * Gets the network driver registry, for resolving drivers or registering new ones.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return NetworkRegistry The registry.
+	 */
+	public function networks(): NetworkRegistry
+	{
+		return $this->networks;
+	}
 }
