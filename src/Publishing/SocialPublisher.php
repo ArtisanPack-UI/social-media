@@ -495,7 +495,10 @@ class SocialPublisher
 	 * A compare-and-set on the status and on the `publishing_started_at` the
 	 * worker holds, which it moves to now. A long thread therefore never looks
 	 * stale to the reaper while its worker is alive, and a worker whose target
-	 * the reaper took back learns so before it sends anything more.
+	 * the reaper took back learns so before it sends anything more. Within
+	 * the second the claim was stamped there is nothing to move, and MySQL
+	 * reports an update that changes nothing as no rows, so the claim is
+	 * only checked.
 	 *
 	 * @since 1.0.0
 	 *
@@ -509,6 +512,14 @@ class SocialPublisher
 
 		if ( null === $held ) {
 			return false;
+		}
+
+		if ( $held === $this->storedTime( $target, $this->now() ) ) {
+			return $target->newQuery()
+				->whereKey( $target->getKey() )
+				->where( 'status', TargetStatus::Publishing->value )
+				->where( 'publishing_started_at', $held )
+				->exists();
 		}
 
 		return $this->compareAndSet(
@@ -1205,7 +1216,7 @@ class SocialPublisher
 	 *
 	 * @return string The stored value.
 	 */
-	protected function storedTime( Model $model, CarbonImmutable $time ): string
+	protected function storedTime( Model $model, CarbonImmutable $time): string
 	{
 		return (string) ( new UtcDateTime() )->set( $model, 'scheduled_at', $time, [] );
 	}
