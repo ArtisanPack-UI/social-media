@@ -155,6 +155,8 @@ $client->idempotency()->covers( $segment->first_attempted_at, now( 'UTC' ) )
 
 A segment in `pending` is always safe to send, however old its key is. That's why rate-limit waits don't matter here: a rate-limited attempt returns the segment to `pending`.
 
+That holds only for a segment that was `pending` when the send started. When a **re-send** of a segment already in `publishing` is rejected or rate-limited, the segment **stays `publishing`**. The refusal proves only that the re-send didn't happen. It says nothing about the earlier ambiguous attempt, so the next attempt applies the re-send rule again. Otherwise an ambiguous send, then a rate-limited re-send with a long wait, would make the segment look safe after the idempotency window had closed. The "returns to `pending`" entries in the segment and failure-handling tables apply to fresh sends only.
+
 This rule makes Mastodon's roughly one-hour idempotency window safe **by construction.** No combination of backoff, reaper delay and rate-limit wait can double-post, because a re-send outside the window is refused, not attempted. The defaults keep a normal run well inside the window: three attempts, 6 minutes of backoff and a 15-minute reaper. The window only comes into play after an ambiguous failure followed by a long outage.
 
 Segments publish in `position` order. A retry resumes at the first segment that isn't `published`, and replies to the last published one (#10).

@@ -45,6 +45,20 @@ return [
 
 	/*
 	|--------------------------------------------------------------------------
+	| Publishing gate
+	|--------------------------------------------------------------------------
+	|
+	| The class the package asks before publishing. It implements
+	| ArtisanPackUI\SocialMedia\Contracts\PublishingGate. While it's closed,
+	| due posts wait and age into `missed`, so a staging copy of the site can't
+	| publish to real accounts. Null uses the always-open default.
+	|
+	*/
+
+	'publishing_gate' => null,
+
+	/*
+	|--------------------------------------------------------------------------
 	| Publishing
 	|--------------------------------------------------------------------------
 	|

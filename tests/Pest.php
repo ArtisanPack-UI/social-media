@@ -37,3 +37,17 @@ function postWithTarget( ArtisanPackUI\SocialMedia\Enums\PostStatus $status = Ar
 
 	return forceStatus( $post, $status );
 }
+
+/**
+ * Gets the first target of a new `publishing` post.
+ *
+ * @since 1.0.0
+ *
+ * @param  list<string>|string  $segments  The target's content.
+ *
+ * @return ArtisanPackUI\SocialMedia\Models\SocialPostTarget The target, `pending`.
+ */
+function publishingTarget( array|string $segments = 'Hello world' ): ArtisanPackUI\SocialMedia\Models\SocialPostTarget
+{
+	return postWithTarget( ArtisanPackUI\SocialMedia\Enums\PostStatus::Publishing, $segments )->targets()->firstOrFail();
+}

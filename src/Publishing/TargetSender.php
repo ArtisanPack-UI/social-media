@@ -1,0 +1,559 @@
+<?php
+
+/**
+ * TargetSender service.
+ *
+ * @package    ArtisanPack_UI
+ * @subpackage SocialMedia
+ *
+ * @since      1.0.0
+ */
+
+declare( strict_types=1 );
+
+namespace ArtisanPackUI\SocialMedia\Publishing;
+
+use ArtisanPackUI\SocialMedia\Accounts\AccountCredentials;
+use ArtisanPackUI\SocialMedia\Contracts\PublishingGate;
+use ArtisanPackUI\SocialMedia\Enums\AccountStatus;
+use ArtisanPackUI\SocialMedia\Enums\PostStatus;
+use ArtisanPackUI\SocialMedia\Enums\SegmentStatus;
+use ArtisanPackUI\SocialMedia\Enums\TargetErrorKind;
+use ArtisanPackUI\SocialMedia\Enums\TargetStatus;
+use ArtisanPackUI\SocialMedia\Exceptions\IllegalTransitionException;
+use ArtisanPackUI\SocialMedia\Jobs\PublishToTarget;
+use ArtisanPackUI\SocialMedia\Models\SocialAccount;
+use ArtisanPackUI\SocialMedia\Models\SocialPostSegment;
+use ArtisanPackUI\SocialMedia\Models\SocialPostTarget;
+use ArtisanPackUI\SocialMedia\Networks\Capabilities\ContentValidator;
+use ArtisanPackUI\SocialMedia\Networks\Capabilities\Violation;
+use ArtisanPackUI\SocialMedia\Networks\Contracts\NetworkClient;
+use ArtisanPackUI\SocialMedia\Networks\Contracts\NetworkDriver;
+use ArtisanPackUI\SocialMedia\Networks\Contracts\SupportsThreads;
+use ArtisanPackUI\SocialMedia\Networks\Data\LinkCard;
+use ArtisanPackUI\SocialMedia\Networks\Data\PostReference;
+use ArtisanPackUI\SocialMedia\Networks\Data\PublishedPost;
+use ArtisanPackUI\SocialMedia\Networks\Data\PublishRequest;
+use ArtisanPackUI\SocialMedia\Networks\Data\ReplyContext;
+use ArtisanPackUI\SocialMedia\Networks\Exceptions\AmbiguousException;
+use ArtisanPackUI\SocialMedia\Networks\Exceptions\AuthenticationException;
+use ArtisanPackUI\SocialMedia\Networks\Exceptions\InvalidNetworkDriverException;
+use ArtisanPackUI\SocialMedia\Networks\Exceptions\RateLimitedException;
+use ArtisanPackUI\SocialMedia\Networks\Exceptions\RejectedException;
+use ArtisanPackUI\SocialMedia\Networks\Exceptions\UnknownNetworkException;
+use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
+use Carbon\CarbonImmutable;
+use DateTimeInterface;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Bus;
+
+/**
+ * Sends one target's segments in order, applying the failure handling in decision record 0003.
+ *
+ * Before the claim, a target that no longer fits its network is `skipped`,
+ * never truncated. After it, each segment is checked against the publishing
+ * gate and the account, then sent: segment 0 as a post with the link card,
+ * later ones as replies to the segment before. A retry resumes at the first
+ * unpublished segment. A segment left `publishing` by an ambiguous attempt
+ * is re-sent only while the network's idempotency guarantee covers its first
+ * attempt, so a retry never double-posts.
+ *
+ * Retryable failures return the target to `pending` and queue a delayed
+ * PublishToTarget. Every other failure fails the target, and only the
+ * segment being sent becomes `failed`.
+ *
+ * @package    ArtisanPack_UI
+ * @subpackage SocialMedia
+ *
+ * @since      1.0.0
+ */
+class TargetSender
+{
+	/**
+	 * Creates the sender.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPublisher     $publisher    The publisher, which owns every status change.
+	 * @param  NetworkRegistry     $networks     The network drivers.
+	 * @param  ContentValidator    $validator    Checks the content against the network's capabilities.
+	 * @param  PublishingGate      $gate         The host's publishing gate.
+	 * @param  AccountCredentials  $credentials  Refreshes credentials and flags accounts that need reconnecting.
+	 */
+	public function __construct(
+		protected SocialPublisher $publisher,
+		protected NetworkRegistry $networks,
+		protected ContentValidator $validator,
+		protected PublishingGate $gate,
+		protected AccountCredentials $credentials,
+	) {
+	}
+
+	/**
+	 * Validates, claims and sends a `pending` target.
+	 *
+	 * Does nothing when the target isn't `pending` or its post isn't
+	 * `publishing`, as happens when a duplicate job arrives late.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget  $target        The target.
+	 * @param  bool              $countAttempt  Whether this attempt counts towards `max_attempts`. Not after a rate limit.
+	 *
+	 * @return void
+	 */
+	public function send( SocialPostTarget $target, bool $countAttempt = true ): void
+	{
+		$target->refresh();
+
+		if ( TargetStatus::Pending !== $target->status || PostStatus::Publishing !== $target->post->status ) {
+			return;
+		}
+
+		$account = $target->account;
+
+		try {
+			$driver = $this->networks->driver( $account->network );
+			$client = $driver->client( $account );
+		} catch ( InvalidNetworkDriverException|UnknownNetworkException $exception ) {
+			$this->skip( $target, $exception->getMessage() );
+
+			return;
+		}
+
+		$segments = $target->segments()->get();
+		$reason   = $this->skipReason( $target, $account, $client, $segments );
+
+		if ( null !== $reason ) {
+			$this->skip( $target, $reason );
+
+			return;
+		}
+
+		if ( ! $this->publisher->claimTarget( $target, $countAttempt ) ) {
+			return;
+		}
+
+		$this->sendSegments( $target, $account, $driver, $client, $segments );
+	}
+
+	/**
+	 * Gets the message shown when an ambiguous send can't be retried safely.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return string The message.
+	 */
+	public static function mayHavePostedMessage(): string
+	{
+		return __( 'This may have posted. Check the account before retrying.' );
+	}
+
+	/**
+	 * Sends the target's unpublished segments in order, stopping at the first failure.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget                          $target    The claimed target.
+	 * @param  SocialAccount                             $account   Its account.
+	 * @param  NetworkDriver                             $driver    The account's network driver.
+	 * @param  NetworkClient                             $client    A client bound to the account.
+	 * @param  Collection<int, SocialPostSegment>        $segments  The segments, in position order.
+	 *
+	 * @return void
+	 */
+	protected function sendSegments( SocialPostTarget $target, SocialAccount $account, NetworkDriver $driver, NetworkClient $client, Collection $segments ): void
+	{
+		/** @var array<int, PostReference> $references */
+		$references = [];
+		$refreshed  = false;
+		$count      = $segments->count();
+
+		for ( $index = 0; $index < $count; $index++ ) {
+			$segment = $segments[ $index ];
+
+			if ( SegmentStatus::Published === $segment->status ) {
+				$references[ $index ] = $this->reference( $segment );
+
+				continue;
+			}
+
+			$blocked = $this->blocked( $account );
+
+			if ( null !== $blocked ) {
+				$this->publisher->failTarget( $target, $blocked[0], $blocked[1], $segment );
+
+				return;
+			}
+
+			$resend = SegmentStatus::Publishing === $segment->status;
+
+			if ( $resend ) {
+				if ( ! $this->covered( $client, $segment ) ) {
+					$this->publisher->failTarget( $target, TargetErrorKind::Ambiguous, static::mayHavePostedMessage(), $segment );
+
+					return;
+				}
+			} else {
+				$this->publisher->startSegment( $segment );
+			}
+
+			try {
+				$published = $this->publish( $client, $this->request( $target, $segment, $index ), $references, $account->network );
+			} catch ( AuthenticationException $exception ) {
+				$this->rejected( $segment, $resend );
+
+				if ( ! $refreshed ) {
+					$refreshed = true;
+
+					try {
+						$this->credentials->refresh( $account, $client );
+						$client = $driver->client( $account );
+						$index--;
+
+						continue;
+					} catch ( AuthenticationException $refreshFailure ) {
+						$exception = $refreshFailure;
+					} catch ( RateLimitedException $refreshFailure ) {
+						$this->waitOrFail( $target, $segment, $refreshFailure );
+
+						return;
+					} catch ( RejectedException $refreshFailure ) {
+						if ( $refreshFailure->retryable ) {
+							$this->retryOrFail( $target, $segment, TargetErrorKind::Rejected, $refreshFailure->getMessage(), true );
+
+							return;
+						}
+					}
+				}
+
+				$this->credentials->markReconnectRequired( $account, $exception->getMessage() );
+				$this->publisher->failTarget( $target, TargetErrorKind::Authentication, $exception->getMessage(), $segment );
+
+				return;
+			} catch ( RateLimitedException $exception ) {
+				$this->rejected( $segment, $resend );
+				$this->waitOrFail( $target, $segment, $exception );
+
+				return;
+			} catch ( RejectedException $exception ) {
+				$this->rejected( $segment, $resend );
+				$this->retryOrFail( $target, $segment, TargetErrorKind::Rejected, $exception->getMessage(), $exception->retryable );
+
+				return;
+			} catch ( AmbiguousException ) {
+				$this->retryOrFail( $target, $segment, TargetErrorKind::Ambiguous, static::mayHavePostedMessage(), $this->covered( $client, $segment ) );
+
+				return;
+			}
+
+			$this->publisher->segmentPublished( $segment, $published );
+			$references[ $index ] = $published->reference;
+		}
+	}
+
+	/**
+	 * Records that the network definitely refused a send.
+	 *
+	 * A segment sent fresh goes back to `pending`. A re-send after an
+	 * ambiguous failure stays `publishing`: the refusal says nothing about
+	 * whether the earlier attempt landed, so the next attempt must apply the
+	 * re-send rule again instead of treating the segment as safe to send.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostSegment  $segment  The segment.
+	 * @param  bool               $resend   Whether this was a re-send of a segment whose earlier send may have landed.
+	 *
+	 * @return void
+	 */
+	protected function rejected( SocialPostSegment $segment, bool $resend ): void
+	{
+		if ( ! $resend ) {
+			$this->publisher->segmentRejected( $segment );
+		}
+	}
+
+	/**
+	 * Publishes a segment: the first as a post, later ones as replies within the thread.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  NetworkClient              $client      The client.
+	 * @param  PublishRequest             $request     The segment.
+	 * @param  array<int, PostReference>  $references  The published segments so far, by index.
+	 * @param  string                     $network     The network key, for the error when the client has no threads.
+	 *
+	 * @throws AmbiguousException|RejectedException When the network refuses or doesn't confirm it.
+	 *
+	 * @return PublishedPost The published post.
+	 */
+	protected function publish( NetworkClient $client, PublishRequest $request, array $references, string $network ): PublishedPost
+	{
+		if ( 0 === $request->position ) {
+			return $client->publish( $request );
+		}
+
+		if ( ! $client instanceof SupportsThreads ) {
+			throw new RejectedException( Violation::make( Violation::THREAD_UNSUPPORTED )->message, $network, 'publishReply' );
+		}
+
+		return $client->publishReply( $request, new ReplyContext( $references[0], $references[ $request->position - 1 ] ) );
+	}
+
+	/**
+	 * Builds the request for a segment. The link card goes with the first segment only.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget   $target   The target.
+	 * @param  SocialPostSegment  $segment  The segment.
+	 * @param  int                $index    Its 0-based place in the thread.
+	 *
+	 * @return PublishRequest The request.
+	 */
+	protected function request( SocialPostTarget $target, SocialPostSegment $segment, int $index ): PublishRequest
+	{
+		return new PublishRequest(
+			idempotencyKey: $segment->idempotency_key,
+			body: $segment->body,
+			media: [],
+			link: 0 === $index ? $this->linkCard( $target ) : null,
+			position: $index,
+		);
+	}
+
+	/**
+	 * Builds the target's link card from its link and preview.
+	 *
+	 * The preview image arrives with the media resolver (#13).
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget  $target  The target.
+	 *
+	 * @return LinkCard|null The card, or null when the target has no link.
+	 */
+	protected function linkCard( SocialPostTarget $target ): ?LinkCard
+	{
+		if ( null === $target->link || '' === $target->link ) {
+			return null;
+		}
+
+		$preview     = $target->link_preview ?? [];
+		$title       = $preview['title'] ?? null;
+		$description = $preview['description'] ?? null;
+
+		return new LinkCard(
+			url: $target->link,
+			title: is_string( $title ) ? $title : null,
+			description: is_string( $description ) ? $description : null,
+		);
+	}
+
+	/**
+	 * Gets a published segment's reference on its network.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostSegment  $segment  The published segment.
+	 *
+	 * @return PostReference The reference.
+	 */
+	protected function reference( SocialPostSegment $segment ): PostReference
+	{
+		return new PostReference(
+			id: (string) $segment->external_post_id,
+			url: $segment->external_url,
+			meta: $segment->external_meta ?? [],
+		);
+	}
+
+	/**
+	 * Finds why a `pending` target can't be sent at all, so it can be skipped.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget                    $target    The target.
+	 * @param  SocialAccount                       $account   Its account.
+	 * @param  NetworkClient                       $client    A client bound to the account.
+	 * @param  Collection<int, SocialPostSegment>  $segments  The segments.
+	 *
+	 * @return string|null The reason, ready to display, or null when it can be sent.
+	 */
+	protected function skipReason( SocialPostTarget $target, SocialAccount $account, NetworkClient $client, Collection $segments ): ?string
+	{
+		if ( AccountStatus::Disconnected === $account->status ) {
+			return __( 'The account is disconnected.' );
+		}
+
+		$violations = array_filter(
+			$this->validator->validateTarget( $target->setRelation( 'segments', $segments ) ),
+			static fn ( Violation $violation ): bool => $violation->isBlocking(),
+		);
+
+		if ( [] !== $violations ) {
+			return implode( ' ', array_unique( array_map( static fn ( Violation $violation ): string => $violation->message, $violations ) ) );
+		}
+
+		if ( $segments->count() > 1 && ! $client instanceof SupportsThreads ) {
+			return Violation::make( Violation::THREAD_UNSUPPORTED )->message;
+		}
+
+		if ( $segments->contains( static fn ( SocialPostSegment $segment ): bool => [] !== ( $segment->media ?? [] ) ) ) {
+			return __( 'The post has images, but no media resolver is configured. Set :key.', [ 'key' => 'social-media.media.resolver' ] );
+		}
+
+		return null;
+	}
+
+	/**
+	 * Finds why a claimed target can't send its next segment right now.
+	 *
+	 * Checked before each segment: the publishing gate, then the account.
+	 * Credentials that can't be decrypted move the account to `reconnect_required`.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialAccount  $account  The account.
+	 *
+	 * @return array{0: TargetErrorKind, 1: string}|null The failure, or null when the segment can be sent.
+	 */
+	protected function blocked( SocialAccount $account ): ?array
+	{
+		$decision = $this->gate->check();
+
+		if ( ! $decision->isOpen() ) {
+			return [ TargetErrorKind::Rejected, __( 'Publishing is paused: :reason', [ 'reason' => (string) $decision->reason() ] ) ];
+		}
+
+		$account->refresh();
+
+		if ( AccountStatus::Disconnected === $account->status ) {
+			return [ TargetErrorKind::Rejected, __( 'The account is disconnected.' ) ];
+		}
+
+		if ( AccountStatus::ReconnectRequired === $account->status ) {
+			return [ TargetErrorKind::Authentication, $account->getAttribute( 'status_message' ) ?? __( 'The account needs to be reconnected.' ) ];
+		}
+
+		if ( ! $account->hasCredentials() ) {
+			$message = __( 'The account\'s stored credentials can\'t be read, usually because the app key changed. Reconnect the account.' );
+
+			$this->credentials->markReconnectRequired( $account, $message );
+
+			return [ TargetErrorKind::Authentication, $message ];
+		}
+
+		return null;
+	}
+
+	/**
+	 * Checks whether re-sending a segment whose earlier send may have landed is deduplicated by the network.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  NetworkClient      $client   The client.
+	 * @param  SocialPostSegment  $segment  The segment.
+	 *
+	 * @return bool Whether a re-send is safe.
+	 */
+	protected function covered( NetworkClient $client, SocialPostSegment $segment ): bool
+	{
+		if ( null === $segment->first_attempted_at ) {
+			return false;
+		}
+
+		return $client->idempotency()->covers( $segment->first_attempted_at, CarbonImmutable::now( 'UTC' ) );
+	}
+
+	/**
+	 * Queues another attempt after the backoff delay, or fails the target once retrying isn't allowed.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget   $target     The claimed target.
+	 * @param  SocialPostSegment  $segment    The segment being sent.
+	 * @param  TargetErrorKind    $kind       Why it failed.
+	 * @param  string             $message    The message, ready to display.
+	 * @param  bool               $retryable  Whether the same send may succeed later.
+	 *
+	 * @return void
+	 */
+	protected function retryOrFail( SocialPostTarget $target, SocialPostSegment $segment, TargetErrorKind $kind, string $message, bool $retryable ): void
+	{
+		if ( ! $retryable || $target->attempts >= $this->publisher->settings()->maxAttempts() ) {
+			$this->publisher->failTarget( $target, $kind, $message, $segment );
+
+			return;
+		}
+
+		$delays = $this->publisher->settings()->backoffSeconds();
+		$delay  = $delays[ min( max( 0, $target->attempts - 1 ), count( $delays ) - 1 ) ];
+
+		$this->requeue( $target, $delay, true );
+	}
+
+	/**
+	 * Waits out a rate limit, or fails the target when the wait is longer than `max_rate_limit_wait_minutes`.
+	 *
+	 * The retry doesn't count as an attempt.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget      $target     The claimed target.
+	 * @param  SocialPostSegment     $segment    The segment being sent.
+	 * @param  RateLimitedException  $exception  The rate limit.
+	 *
+	 * @return void
+	 */
+	protected function waitOrFail( SocialPostTarget $target, SocialPostSegment $segment, RateLimitedException $exception ): void
+	{
+		$latest = CarbonImmutable::now( 'UTC' )->addMinutes( $this->publisher->settings()->maxRateLimitWaitMinutes() );
+
+		if ( $exception->retryAt->greaterThan( $latest ) ) {
+			$this->publisher->failTarget( $target, TargetErrorKind::RateLimited, $exception->getMessage(), $segment );
+
+			return;
+		}
+
+		$this->requeue( $target, $exception->retryAt, false );
+	}
+
+	/**
+	 * Returns the target to `pending` and queues another attempt.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget       $target        The claimed target.
+	 * @param  DateTimeInterface|int  $delay         When to try again, or the seconds to wait.
+	 * @param  bool                   $countAttempt  Whether the next attempt counts towards `max_attempts`.
+	 *
+	 * @return void
+	 */
+	protected function requeue( SocialPostTarget $target, DateTimeInterface|int $delay, bool $countAttempt ): void
+	{
+		$this->publisher->requeueTarget( $target );
+
+		Bus::dispatch( ( new PublishToTarget( $target, $countAttempt ) )->delay( $delay )->afterCommit() );
+	}
+
+	/**
+	 * Skips a target that failed send-time validation. A target another worker claimed first is left alone.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget  $target  The target.
+	 * @param  string            $reason  Why, ready to display.
+	 *
+	 * @return void
+	 */
+	protected function skip( SocialPostTarget $target, string $reason ): void
+	{
+		try {
+			$this->publisher->skipTarget( $target, $reason );
+		} catch ( IllegalTransitionException ) {
+			return;
+		}
+	}
+}

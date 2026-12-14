@@ -1,0 +1,695 @@
+<?php
+
+declare( strict_types=1 );
+
+use ArtisanPackUI\SocialMedia\Contracts\PublishingGate;
+use ArtisanPackUI\SocialMedia\Enums\AccountStatus;
+use ArtisanPackUI\SocialMedia\Enums\PostStatus;
+use ArtisanPackUI\SocialMedia\Enums\SegmentStatus;
+use ArtisanPackUI\SocialMedia\Enums\TargetErrorKind;
+use ArtisanPackUI\SocialMedia\Enums\TargetStatus;
+use ArtisanPackUI\SocialMedia\Events\TargetFailed;
+use ArtisanPackUI\SocialMedia\Events\TargetSkipped;
+use ArtisanPackUI\SocialMedia\Facades\SocialMedia;
+use ArtisanPackUI\SocialMedia\Jobs\PublishToTarget;
+use ArtisanPackUI\SocialMedia\Models\SocialAccount;
+use ArtisanPackUI\SocialMedia\Models\SocialPost;
+use ArtisanPackUI\SocialMedia\Models\SocialPostTarget;
+use ArtisanPackUI\SocialMedia\Networks\Data\IdempotencyGuarantee;
+use ArtisanPackUI\SocialMedia\Publishing\TargetSender;
+use ArtisanPackUI\SocialMedia\Testing\FakeAuthPayload;
+use ArtisanPackUI\SocialMedia\Testing\FakeFailure;
+use ArtisanPackUI\SocialMedia\Testing\FakeSocialNetwork;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Str;
+use Tests\Fixtures\SwitchablePublishingGate;
+
+uses( RefreshDatabase::class );
+
+beforeEach( function (): void {
+	Bus::fake();
+	CarbonImmutable::setTestNow( CarbonImmutable::parse( '2026-12-14 12:00:00', 'UTC' ) );
+
+	$this->fake = SocialMedia::fake();
+} );
+
+afterEach( function (): void {
+	CarbonImmutable::setTestNow();
+} );
+
+/**
+ * Runs PublishToTarget for a target, as a queue worker would.
+ *
+ * @param  SocialPostTarget  $target        The target.
+ * @param  bool              $countAttempt  Whether the attempt counts.
+ *
+ * @return SocialPostTarget The target, re-read.
+ */
+function runTarget( SocialPostTarget $target, bool $countAttempt = true ): SocialPostTarget
+{
+	( new PublishToTarget( $target, $countAttempt ) )->handle( app( TargetSender::class ) );
+
+	return $target->fresh();
+}
+
+/**
+ * Gets a target's segment statuses in position order.
+ *
+ * @param  SocialPostTarget  $target  The target.
+ *
+ * @return list<SegmentStatus> The statuses.
+ */
+function segmentStatuses( SocialPostTarget $target ): array
+{
+	return $target->segments()->get()->pluck( 'status' )->all();
+}
+
+it( 'publishes a single post and rolls the post up', function (): void {
+	$target = runTarget( publishingTarget( 'Hello world' ) );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Published )
+		->attempts->toBe( 1 )
+		->publishing_started_at->toBeNull();
+
+	$segment = $target->segments()->firstOrFail();
+
+	expect( $segment )
+		->status->toBe( SegmentStatus::Published )
+		->external_post_id->toBe( 'fake-1' )
+		->external_url->toBe( 'https://fake.test/posts/1' )
+		->first_attempted_at->not->toBeNull();
+
+	expect( $target->post->status )->toBe( PostStatus::Published );
+
+	$this->fake->assertPosted( 'Hello world', 1 );
+} );
+
+it( 'publishes a thread in order, each segment replying to the one before', function (): void {
+	$target = runTarget( publishingTarget( [ 'One', 'Two', 'Three' ] ) );
+
+	expect( $target->status )->toBe( TargetStatus::Published );
+
+	$this->fake->assertThreadPosted( [ 'One', 'Two', 'Three' ] );
+
+	$posts = $this->fake->posts();
+
+	expect( $posts[0]->replyTo )->toBeNull()
+		->and( $posts[1]->replyTo->root->id )->toBe( 'fake-1' )
+		->and( $posts[1]->replyTo->parent->id )->toBe( 'fake-1' )
+		->and( $posts[2]->replyTo->root->id )->toBe( 'fake-1' )
+		->and( $posts[2]->replyTo->parent->id )->toBe( 'fake-2' );
+
+	expect( $target->segments()->pluck( 'external_post_id' )->all() )->toBe( [ 'fake-1', 'fake-2', 'fake-3' ] )
+		->and( $target->segments()->pluck( 'external_url' )->all() )->toBe( [
+			'https://fake.test/posts/1',
+			'https://fake.test/posts/2',
+			'https://fake.test/posts/3',
+		] );
+} );
+
+it( 'sends the link card with the first segment only', function (): void {
+	$target = publishingTarget( [ 'One', 'Two' ] );
+	$target->forceFill( [
+		'link'         => 'https://example.com/article',
+		'link_preview' => [ 'title' => 'An article', 'description' => 'About things', 'image_media_id' => '7' ],
+	] )->save();
+
+	runTarget( $target );
+
+	$posts = $this->fake->posts();
+
+	expect( $posts[0]->request->link )
+		->url->toBe( 'https://example.com/article' )
+		->title->toBe( 'An article' )
+		->description->toBe( 'About things' )
+		->and( $posts[1]->request->link )->toBeNull()
+		->and( $posts[0]->request->position )->toBe( 0 )
+		->and( $posts[1]->request->position )->toBe( 1 );
+} );
+
+it( 'sends each segment with its own idempotency key and its body unchanged', function (): void {
+	$target = publishingTarget( [ 'One', 'Two' ] );
+	$keys   = $target->segments()->pluck( 'idempotency_key' )->all();
+
+	runTarget( $target );
+
+	expect( array_map( static fn ( $post ): string => $post->request->idempotencyKey, $this->fake->posts() ) )->toBe( $keys )
+		->and( array_map( static fn ( $post ): string => $post->request->body, $this->fake->posts() ) )->toBe( [ 'One', 'Two' ] );
+} );
+
+it( 'never lets one target\'s failure block its siblings', function (): void {
+	$post    = postWithTarget( PostStatus::Publishing, 'Hello world' );
+	$failing = $post->targets()->firstOrFail();
+	$sibling = $post->addTarget( SocialAccount::factory()->create(), 'Hello world' );
+
+	$this->fake->failSegment( 0, FakeFailure::rejected( 'The text was refused.' ), account: $failing->social_account_id );
+
+	expect( runTarget( $failing ) )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Rejected )
+		->error->toBe( 'The text was refused.' );
+
+	expect( $post->fresh()->status )->toBe( PostStatus::Publishing );
+
+	expect( runTarget( $sibling )->status )->toBe( TargetStatus::Published )
+		->and( $post->fresh()->status )->toBe( PostStatus::Partial );
+} );
+
+it( 'fails a target at once on a rejection that is not retryable', function (): void {
+	Event::fake( [ TargetFailed::class ] );
+
+	$target = publishingTarget( [ 'One', 'Two', 'Three' ] );
+	$this->fake->failSegment( 1, FakeFailure::rejected( 'Not allowed.' ) );
+
+	$target = runTarget( $target );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Rejected )
+		->attempts->toBe( 1 );
+
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Published, SegmentStatus::Failed, SegmentStatus::Pending ] );
+	expect( $target->post->status )->toBe( PostStatus::Partial );
+
+	Bus::assertNotDispatched( PublishToTarget::class );
+	Event::assertDispatched( TargetFailed::class, static fn ( TargetFailed $event ): bool => 1 === $event->segmentsPublished && 3 === $event->segmentsTotal );
+} );
+
+it( 'retries a retryable rejection with backoff, then fails after the last attempt', function (): void {
+	$target = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::rejected( 'Try again.', retryable: true, httpStatus: null ), times: null );
+
+	$target = runTarget( $target );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Pending )
+		->attempts->toBe( 1 )
+		->publishing_started_at->toBeNull();
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Pending ] );
+
+	Bus::assertDispatched( PublishToTarget::class, static fn ( PublishToTarget $job ): bool => 60 === $job->delay && $job->countAttempt );
+
+	expect( runTarget( $target ) )->status->toBe( TargetStatus::Pending )->attempts->toBe( 2 );
+
+	Bus::assertDispatched( PublishToTarget::class, static fn ( PublishToTarget $job ): bool => 300 === $job->delay );
+
+	$target = runTarget( $target );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Rejected )
+		->error->toBe( 'Try again.' )
+		->attempts->toBe( 3 );
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Failed ] );
+
+	Bus::assertDispatchedTimes( PublishToTarget::class, 2 );
+} );
+
+it( 'honors the configured attempt limit and backoff', function (): void {
+	config( [ 'social-media.publishing.max_attempts' => 2, 'social-media.publishing.backoff_seconds' => [ 15 ] ] );
+
+	$target = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::rejected( 'Try again.', retryable: true ), times: null );
+
+	runTarget( $target );
+
+	Bus::assertDispatched( PublishToTarget::class, static fn ( PublishToTarget $job ): bool => 15 === $job->delay );
+
+	expect( runTarget( $target ) )->status->toBe( TargetStatus::Failed )->attempts->toBe( 2 );
+} );
+
+it( 'waits out a rate limit until its retry time without counting the attempt', function (): void {
+	$retryAt = CarbonImmutable::now( 'UTC' )->addMinutes( 10 );
+	$target  = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::rateLimited( retryAt: $retryAt ) );
+
+	$target = runTarget( $target );
+
+	expect( $target )->status->toBe( TargetStatus::Pending )->attempts->toBe( 1 );
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Pending ] );
+
+	Bus::assertDispatched( PublishToTarget::class, static fn ( PublishToTarget $job ): bool => ! $job->countAttempt && $retryAt->equalTo( $job->delay ) );
+
+	expect( runTarget( $target, countAttempt: false ) )
+		->status->toBe( TargetStatus::Published )
+		->attempts->toBe( 1 );
+} );
+
+it( 'never exhausts a target through rate limits alone', function (): void {
+	$target = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::rateLimited( retryAfter: 30 ), times: 5 );
+
+	$target = runTarget( $target );
+
+	for ( $round = 0; $round < 5; $round++ ) {
+		$target = runTarget( $target, countAttempt: false );
+	}
+
+	expect( $target )->status->toBe( TargetStatus::Published )->attempts->toBe( 1 );
+} );
+
+it( 'fails a target whose rate limit lasts longer than the wait cap', function (): void {
+	config( [ 'social-media.publishing.max_rate_limit_wait_minutes' => 60 ] );
+
+	$target = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::rateLimited( retryAt: CarbonImmutable::now( 'UTC' )->addMinutes( 61 ), message: 'Daily cap reached.' ) );
+
+	$target = runTarget( $target );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::RateLimited )
+		->error->toBe( 'Daily cap reached.' );
+
+	Bus::assertNotDispatched( PublishToTarget::class );
+} );
+
+it( 'retries an ambiguous failure on a deduplicating network without posting twice', function (): void {
+	$target = publishingTarget( [ 'One', 'Two' ] );
+	$this->fake->failSegment( 1, FakeFailure::ambiguous( landed: true ) );
+
+	$target = runTarget( $target );
+
+	expect( $target )->status->toBe( TargetStatus::Pending )->attempts->toBe( 1 );
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Published, SegmentStatus::Publishing ] );
+
+	$firstAttempt = $target->segments()->get()[1]->first_attempted_at;
+
+	CarbonImmutable::setTestNow( CarbonImmutable::now( 'UTC' )->addMinute() );
+
+	$target = runTarget( $target );
+
+	expect( $target->status )->toBe( TargetStatus::Published )
+		->and( $target->segments()->get()[1]->first_attempted_at->equalTo( $firstAttempt ) )->toBeTrue();
+
+	$this->fake->assertNotDoublePosted();
+	$this->fake->assertPosted( 'Two', 1 );
+
+	expect( $this->fake->attempts( $target->segments()->get()[1]->idempotency_key ) )->toBe( 2 );
+} );
+
+it( 'fails an ambiguous send at once on a network without idempotency', function (): void {
+	$this->fake->withIdempotency( IdempotencyGuarantee::none() );
+
+	$target = publishingTarget( [ 'One', 'Two' ] );
+	$this->fake->failSegment( 0, FakeFailure::ambiguous( landed: true ) );
+
+	$target = runTarget( $target );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Ambiguous )
+		->error->toBe( TargetSender::mayHavePostedMessage() );
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Failed, SegmentStatus::Pending ] );
+
+	Bus::assertNotDispatched( PublishToTarget::class );
+} );
+
+it( 'refuses to re-send an ambiguous segment once the idempotency window has passed', function (): void {
+	$this->fake->withIdempotency( IdempotencyGuarantee::forSeconds( 3600 ) );
+
+	$target = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::ambiguous( landed: true ) );
+
+	expect( runTarget( $target )->status )->toBe( TargetStatus::Pending );
+
+	CarbonImmutable::setTestNow( CarbonImmutable::now( 'UTC' )->addMinutes( 61 ) );
+
+	$target = runTarget( $target );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Ambiguous );
+
+	expect( $this->fake->attempts( $target->segments()->firstOrFail()->idempotency_key ) )->toBe( 1 );
+} );
+
+it( 'keeps a re-sent ambiguous segment unsafe when the re-send is refused', function ( FakeFailure $refusal ): void {
+	$this->fake->withIdempotency( IdempotencyGuarantee::forSeconds( 3600 ) );
+
+	$target = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::ambiguous( landed: true ) );
+	$this->fake->failSegment( 0, $refusal );
+
+	runTarget( $target );
+
+	CarbonImmutable::setTestNow( CarbonImmutable::now( 'UTC' )->addMinutes( 5 ) );
+
+	$target = runTarget( $target, countAttempt: false );
+
+	expect( $target->status )->toBe( TargetStatus::Pending );
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Publishing ] );
+
+	CarbonImmutable::setTestNow( CarbonImmutable::now( 'UTC' )->addHours( 3 ) );
+
+	$target = runTarget( $target, countAttempt: false );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Ambiguous );
+
+	expect( $this->fake->attempts( $target->segments()->firstOrFail()->idempotency_key ) )->toBe( 2 );
+	$this->fake->assertNotDoublePosted();
+} )->with( [
+	'rate limited'        => fn (): FakeFailure => FakeFailure::rateLimited( retryAfter: 3 * 3600 - 60 ),
+	'retryable rejection' => fn (): FakeFailure => FakeFailure::rejected( 'Busy.', retryable: true, httpStatus: null ),
+] );
+
+it( 'fails a re-sent ambiguous segment without returning it to pending when the re-send is rejected outright', function (): void {
+	$target = publishingTarget( [ 'One', 'Two' ] );
+	$this->fake->failSegment( 0, FakeFailure::ambiguous( landed: true ) );
+	$this->fake->failSegment( 0, FakeFailure::rejected( 'Refused.' ) );
+
+	runTarget( $target );
+	$target = runTarget( $target );
+
+	expect( $target )->status->toBe( TargetStatus::Failed )->error_kind->toBe( TargetErrorKind::Rejected );
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Failed, SegmentStatus::Pending ] );
+} );
+
+it( 'fails an ambiguous send once its attempts run out', function (): void {
+	$target = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::ambiguous(), times: null );
+
+	runTarget( $target );
+	runTarget( $target );
+	$target = runTarget( $target );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Ambiguous )
+		->attempts->toBe( 3 );
+} );
+
+it( 'resumes a thread at the first unpublished segment and replies to the last published one', function (): void {
+	$target = publishingTarget( [ 'One', 'Two', 'Three' ] );
+	$this->fake->failSegment( 2, FakeFailure::rejected( 'Busy.', retryable: true ) );
+
+	$target = runTarget( $target );
+
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Published, SegmentStatus::Published, SegmentStatus::Pending ] );
+
+	$target = runTarget( $target );
+
+	expect( $target->status )->toBe( TargetStatus::Published );
+
+	$posts = $this->fake->posts();
+
+	expect( $posts )->toHaveCount( 3 )
+		->and( $posts[2]->request->body )->toBe( 'Three' )
+		->and( $posts[2]->replyTo->root->id )->toBe( 'fake-1' )
+		->and( $posts[2]->replyTo->parent->id )->toBe( 'fake-2' );
+
+	$this->fake->assertNotDoublePosted();
+} );
+
+it( 'resumes a retried thread from its stored segments', function (): void {
+	$target = publishingTarget( [ 'One', 'Two', 'Three' ] );
+	$this->fake->failSegment( 1, FakeFailure::rejected( 'Refused.' ) );
+
+	$target = runTarget( $target );
+
+	expect( $target->status )->toBe( TargetStatus::Failed );
+
+	SocialMedia::publisher()->retryTarget( $target );
+
+	$target = runTarget( $target );
+
+	expect( $target->status )->toBe( TargetStatus::Published )
+		->and( $target->post->status )->toBe( PostStatus::Published );
+
+	$posts = $this->fake->posts();
+
+	expect( array_map( static fn ( $post ): string => $post->request->body, $posts ) )->toBe( [ 'One', 'Two', 'Three' ] )
+		->and( $posts[1]->replyTo->parent->id )->toBe( 'fake-1' )
+		->and( $posts[2]->replyTo->parent->id )->toBe( 'fake-2' );
+} );
+
+it( 'refreshes the credentials once after an authentication failure and sends again', function (): void {
+	$target  = publishingTarget();
+	$account = $target->account;
+	$before  = $account->auth->accessToken;
+
+	$this->fake->failSegment( 0, FakeFailure::authentication() );
+
+	$target = runTarget( $target );
+
+	expect( $target->status )->toBe( TargetStatus::Published )
+		->and( $account->fresh()->auth->accessToken )->not->toBe( $before )
+		->and( $account->fresh()->status )->toBe( AccountStatus::Connected );
+
+	expect( $this->fake->calls( FakeSocialNetwork::REFRESH_AUTH ) )->toHaveCount( 1 );
+} );
+
+it( 'fails the target and asks for a reconnect when authentication fails again after the refresh', function (): void {
+	$target = publishingTarget( [ 'One', 'Two' ] );
+	$this->fake->failSegment( 0, FakeFailure::authentication( 'The token was revoked.' ), times: 2 );
+
+	$target = runTarget( $target );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Authentication )
+		->error->toBe( 'The token was revoked.' );
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Failed, SegmentStatus::Pending ] );
+
+	expect( $target->account )
+		->status->toBe( AccountStatus::ReconnectRequired )
+		->status_message->toBe( 'The token was revoked.' );
+
+	expect( $this->fake->calls( FakeSocialNetwork::REFRESH_AUTH ) )->toHaveCount( 1 );
+	Bus::assertNotDispatched( PublishToTarget::class );
+} );
+
+it( 'asks for a reconnect when the refresh itself is refused', function (): void {
+	$target = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::authentication() );
+	$this->fake->failOn( FakeSocialNetwork::REFRESH_AUTH, FakeFailure::authentication( 'The grant has expired.' ) );
+
+	$target = runTarget( $target );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Authentication )
+		->error->toBe( 'The grant has expired.' );
+
+	expect( $target->account->status )->toBe( AccountStatus::ReconnectRequired );
+} );
+
+it( 'retries when the refresh fails for a passing reason', function (): void {
+	$target = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::authentication() );
+	$this->fake->failOn( FakeSocialNetwork::REFRESH_AUTH, FakeFailure::rejected( 'Connection refused.', retryable: true, httpStatus: null ) );
+
+	$target = runTarget( $target );
+
+	expect( $target->status )->toBe( TargetStatus::Pending )
+		->and( $target->account->status )->toBe( AccountStatus::Connected );
+
+	Bus::assertDispatched( PublishToTarget::class );
+} );
+
+it( 'waits out a rate-limited refresh without counting the attempt', function (): void {
+	$retryAt = CarbonImmutable::now( 'UTC' )->addMinutes( 5 );
+	$target  = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::authentication() );
+	$this->fake->failOn( FakeSocialNetwork::REFRESH_AUTH, FakeFailure::rateLimited( retryAt: $retryAt ) );
+
+	$target = runTarget( $target );
+
+	expect( $target->status )->toBe( TargetStatus::Pending )
+		->and( $target->account->status )->toBe( AccountStatus::Connected );
+
+	Bus::assertDispatched( PublishToTarget::class, static fn ( PublishToTarget $job ): bool => ! $job->countAttempt && $retryAt->equalTo( $job->delay ) );
+} );
+
+it( 'writes refreshed credentials to every account that shares the grant', function (): void {
+	$grant  = (string) Str::uuid();
+	$target = publishingTarget();
+
+	$target->account->forceFill( [ 'auth' => new FakeAuthPayload( 'old-access', 'old-refresh', $grant ) ] )->save();
+	$sibling = SocialAccount::factory()->create( [ 'auth' => new FakeAuthPayload( 'old-access', 'old-refresh', $grant ) ] );
+	$other   = SocialAccount::factory()->create();
+
+	$this->fake->failSegment( 0, FakeFailure::authentication() );
+
+	runTarget( $target );
+
+	$refreshed = $target->account->fresh()->auth;
+
+	expect( $refreshed->accessToken )->not->toBe( 'old-access' )
+		->and( $sibling->fresh()->auth->accessToken )->toBe( $refreshed->accessToken )
+		->and( $sibling->fresh()->auth->refreshToken )->toBe( $refreshed->refreshToken )
+		->and( $other->fresh()->auth->accessToken )->not->toBe( $refreshed->accessToken );
+} );
+
+it( 'fails the target when its account needs reconnecting', function (): void {
+	$target = publishingTarget();
+	forceStatus( $target->account, AccountStatus::ReconnectRequired, [ 'status_message' => 'Sign in again.' ] );
+
+	$target = runTarget( $target );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Authentication )
+		->error->toBe( 'Sign in again.' );
+
+	$this->fake->assertNothingPosted();
+} );
+
+it( 'asks for a reconnect when the stored credentials can\'t be read', function (): void {
+	$target = publishingTarget();
+	SocialAccount::query()->whereKey( $target->social_account_id )->toBase()->update( [ 'auth' => 'not-encrypted' ] );
+
+	$target = runTarget( $target );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Authentication );
+
+	expect( $target->account->status )->toBe( AccountStatus::ReconnectRequired );
+
+	$this->fake->assertNothingPosted();
+} );
+
+it( 'skips a target whose account is disconnected', function (): void {
+	Event::fake( [ TargetSkipped::class ] );
+
+	$target = publishingTarget();
+	forceStatus( $target->account, AccountStatus::Disconnected );
+
+	$target = runTarget( $target );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Skipped )
+		->error_kind->toBe( TargetErrorKind::Rejected )
+		->error->toBe( 'The account is disconnected.' )
+		->attempts->toBe( 0 );
+
+	expect( $target->post->status )->toBe( PostStatus::Failed );
+
+	$this->fake->assertNothingPosted();
+	Event::assertDispatched( TargetSkipped::class );
+} );
+
+it( 'skips a target that no longer fits its network instead of truncating it', function (): void {
+	$target = runTarget( publishingTarget( str_repeat( 'a', 501 ) ) );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Skipped )
+		->error->toContain( '501' );
+
+	$this->fake->assertNothingPosted();
+} );
+
+it( 'skips a thread on a network without threads', function (): void {
+	$this->fake->withoutThreads();
+
+	$target = runTarget( publishingTarget( [ 'One', 'Two' ] ) );
+
+	expect( $target->status )->toBe( TargetStatus::Skipped );
+
+	$this->fake->assertNothingPosted();
+	expect( $this->fake->calls( FakeSocialNetwork::PUBLISH_REPLY ) )->toBeEmpty();
+} );
+
+it( 'skips a target with images until a media resolver is configured', function (): void {
+	$target = publishingTarget();
+	$target->setSegments( [ [ 'body' => 'Look', 'media' => [ [ 'kind' => 'image', 'media_id' => '42', 'alt_text' => null ] ] ] ] );
+
+	$target = runTarget( $target );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Skipped )
+		->error->toContain( 'social-media.media.resolver' );
+
+	$this->fake->assertNothingPosted();
+} );
+
+it( 'skips a target whose network has no driver', function (): void {
+	$target = publishingTarget();
+	SocialAccount::query()->whereKey( $target->social_account_id )->toBase()->update( [ 'network' => 'gone' ] );
+
+	expect( runTarget( $target ) )
+		->status->toBe( TargetStatus::Skipped )
+		->error->toContain( 'gone' );
+} );
+
+it( 'fails the remaining target with the gate\'s reason when the gate closes mid-publish', function (): void {
+	app()->instance( PublishingGate::class, new SwitchablePublishingGate( openChecks: 1, reason: 'This is a staging copy.' ) );
+
+	$target = runTarget( publishingTarget( [ 'One', 'Two', 'Three' ] ) );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Rejected )
+		->error->toBe( 'Publishing is paused: This is a staging copy.' );
+
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Published, SegmentStatus::Failed, SegmentStatus::Pending ] );
+	expect( $target->post->status )->toBe( PostStatus::Partial );
+
+	$this->fake->assertPosted( 'One', 1 );
+	$this->fake->assertNotPosted( 'Two' );
+} );
+
+it( 'does nothing for a target that is no longer pending', function ( TargetStatus $status ): void {
+	$target = publishingTarget();
+	forceStatus( $target, $status );
+
+	expect( runTarget( $target )->status )->toBe( $status );
+
+	$this->fake->assertNothingPosted();
+} )->with( [
+	'publishing' => TargetStatus::Publishing,
+	'published'  => TargetStatus::Published,
+	'failed'     => TargetStatus::Failed,
+	'skipped'    => TargetStatus::Skipped,
+] );
+
+it( 'does nothing when the post isn\'t publishing', function (): void {
+	$target = postWithTarget( PostStatus::Canceled )->targets()->firstOrFail();
+
+	expect( runTarget( $target )->status )->toBe( TargetStatus::Pending );
+
+	$this->fake->assertNothingPosted();
+} );
+
+it( 'runs on the configured queue connection and name', function (): void {
+	config( [ 'social-media.queue.connection' => 'redis', 'social-media.queue.name' => 'social' ] );
+
+	$job = new PublishToTarget( publishingTarget() );
+
+	expect( $job->connection )->toBe( 'redis' )
+		->and( $job->queue )->toBe( 'social' );
+} );
+
+it( 'queues retries on the configured queue', function (): void {
+	config( [ 'social-media.queue.connection' => 'redis', 'social-media.queue.name' => 'social' ] );
+
+	$target = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::rejected( 'Busy.', retryable: true ) );
+
+	runTarget( $target );
+
+	Bus::assertDispatched( PublishToTarget::class, static fn ( PublishToTarget $job ): bool => 'redis' === $job->connection && 'social' === $job->queue );
+} );
+
+it( 'publishes end to end on a sync queue', function (): void {
+	Bus::swap( Bus::getFacadeRoot()->dispatcher );
+	config( [ 'queue.default' => 'sync' ] );
+
+	$post = SocialPost::factory()->create();
+	$post->addTarget( SocialAccount::factory()->create(), [ 'One', 'Two' ] );
+	$post->addTarget( SocialAccount::factory()->create(), 'Solo' );
+
+	SocialMedia::publisher()->publishNow( $post );
+
+	expect( $post->fresh()->status )->toBe( PostStatus::Published );
+
+	$this->fake->assertThreadPosted( [ 'One', 'Two' ] );
+	$this->fake->assertPosted( 'Solo', 1 );
+} );

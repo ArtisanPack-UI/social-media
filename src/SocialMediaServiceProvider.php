@@ -15,10 +15,15 @@ declare( strict_types=1 );
 
 namespace ArtisanPackUI\SocialMedia;
 
+use ArtisanPackUI\SocialMedia\Accounts\AccountCredentials;
+use ArtisanPackUI\SocialMedia\Contracts\PublishingGate;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
 use ArtisanPackUI\SocialMedia\Publishing\PublishingSettings;
 use ArtisanPackUI\SocialMedia\Publishing\SocialPublisher;
+use ArtisanPackUI\SocialMedia\Support\OpenPublishingGate;
+use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
+use InvalidArgumentException;
 
 /**
  * Registers the package's configuration, migrations and container bindings.
@@ -45,6 +50,8 @@ class SocialMediaServiceProvider extends ServiceProvider
 		$this->app->singleton( PublishingSettings::class );
 		$this->app->singleton( SocialPublisher::class );
 		$this->app->singleton( SocialMedia::class );
+		$this->app->singleton( AccountCredentials::class );
+		$this->app->bind( PublishingGate::class, fn ( Application $app ): PublishingGate => $this->makeGate( $app ) );
 		$this->app->alias( SocialMedia::class, 'social-media' );
 	}
 
@@ -71,6 +78,32 @@ class SocialMediaServiceProvider extends ServiceProvider
 				$this->packagePath( 'database/migrations' ) => database_path( 'migrations' ),
 			], 'social-media-migrations' );
 		}
+	}
+
+	/**
+	 * Builds the publishing gate named by `social-media.publishing_gate`.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  Application  $app  The application.
+	 *
+	 * @throws InvalidArgumentException When the configured class doesn't implement PublishingGate.
+	 *
+	 * @return PublishingGate The gate.
+	 */
+	protected function makeGate( Application $app ): PublishingGate
+	{
+		$class = config( 'social-media.publishing_gate' ) ?? OpenPublishingGate::class;
+		$gate  = is_string( $class ) && '' !== $class ? $app->make( $class ) : null;
+
+		if ( ! $gate instanceof PublishingGate ) {
+			throw new InvalidArgumentException( sprintf(
+				'The social-media.publishing_gate config must name a class that implements %s.',
+				PublishingGate::class,
+			) );
+		}
+
+		return $gate;
 	}
 
 	/**
