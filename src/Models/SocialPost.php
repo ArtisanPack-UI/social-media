@@ -1,0 +1,173 @@
+<?php
+
+/**
+ * SocialPost model.
+ *
+ * @package    ArtisanPack_UI
+ * @subpackage SocialMedia
+ *
+ * @since      1.0.0
+ */
+
+declare( strict_types=1 );
+
+namespace ArtisanPackUI\SocialMedia\Models;
+
+use ArtisanPackUI\SocialMedia\Casts\UtcDateTime;
+use ArtisanPackUI\SocialMedia\Database\Factories\SocialPostFactory;
+use ArtisanPackUI\SocialMedia\Database\Tables;
+use ArtisanPackUI\SocialMedia\Enums\PostStatus;
+use ArtisanPackUI\SocialMedia\Models\Concerns\UsesUtcTimestamps;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasManyThrough;
+use InvalidArgumentException;
+
+/**
+ * One piece of content shared to one or more accounts.
+ *
+ * A post has one target per account, and each target has one segment for a
+ * single post or several for a thread. Status transitions belong to the
+ * publisher (decision record 0003), so `status` isn't mass-assignable.
+ *
+ * @package    ArtisanPack_UI
+ * @subpackage SocialMedia
+ *
+ * @since      1.0.0
+ *
+ * @property int                  $id
+ * @property string|null          $source_type
+ * @property string|null          $source_id
+ * @property PostStatus           $status
+ * @property CarbonImmutable|null $scheduled_at
+ * @property string|null          $created_by_user_id
+ * @property CarbonImmutable|null $created_at
+ * @property CarbonImmutable|null $updated_at
+ */
+class SocialPost extends Model
+{
+	/** @use HasFactory<SocialPostFactory> */
+	use HasFactory;
+
+	use UsesUtcTimestamps;
+
+	/**
+	 * The table.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var string
+	 */
+	protected $table = Tables::POSTS;
+
+	/**
+	 * The mass-assignable attributes. Status and schedule changes go through the publisher.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var list<string>
+	 */
+	protected $fillable = [
+		'source_type',
+		'source_id',
+		'created_by_user_id',
+	];
+
+	/**
+	 * Default attribute values.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var array<string, mixed>
+	 */
+	protected $attributes = [
+		'status' => 'draft',
+	];
+
+	/**
+	 * The attribute casts. A property, not casts(), which Laravel 10 ignores.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var array<string, string>
+	 */
+	protected $casts = [
+		'status'       => PostStatus::class,
+		'scheduled_at' => UtcDateTime::class,
+		'created_at'   => UtcDateTime::class,
+		'updated_at'   => UtcDateTime::class,
+	];
+
+	/**
+	 * Gets the post's targets, one per account.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return HasMany<SocialPostTarget, $this> The targets.
+	 */
+	public function targets(): HasMany
+	{
+		return $this->hasMany( SocialPostTarget::class, 'social_post_id' );
+	}
+
+	/**
+	 * Gets the segments of every target.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return HasManyThrough<SocialPostSegment, SocialPostTarget, $this> The segments.
+	 */
+	public function segments(): HasManyThrough
+	{
+		return $this->hasManyThrough(
+			SocialPostSegment::class,
+			SocialPostTarget::class,
+			'social_post_id',
+			'social_post_target_id',
+		);
+	}
+
+	/**
+	 * Adds a target for an account, with its segments, in one transaction.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialAccount                                                     $account      The account to post to.
+	 * @param  list<array{body: string, media?: list<array<string, mixed>>|null}|string>|string  $segments     One body for a single post, or a list for a thread.
+	 * @param  string|null                                                       $link         The link to share.
+	 * @param  array{title?: string|null, description?: string|null, image_media_id?: string|null}|null  $linkPreview  The link preview.
+	 *
+	 * @throws InvalidArgumentException When no segment is given.
+	 *
+	 * @return SocialPostTarget The target, with its segments loaded.
+	 */
+	public function addTarget( SocialAccount $account, string|array $segments, ?string $link = null, ?array $linkPreview = null ): SocialPostTarget
+	{
+		return $this->getConnection()->transaction( function () use ( $account, $segments, $link, $linkPreview ): SocialPostTarget {
+			/** @var SocialPostTarget $target */
+			$target = $this->targets()->create( [
+				'social_account_id' => $account->getKey(),
+				'link'              => $link,
+				'link_preview'      => $linkPreview,
+			] );
+
+			$target->setSegments( is_string( $segments ) ? [ $segments ] : $segments );
+
+			return $target;
+		} );
+	}
+
+	/**
+	 * Creates the model's factory.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return SocialPostFactory The factory.
+	 */
+	protected static function newFactory(): SocialPostFactory
+	{
+		return SocialPostFactory::new();
+	}
+}

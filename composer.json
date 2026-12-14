@@ -39,7 +39,8 @@
   },
   "autoload": {
     "psr-4": {
-      "ArtisanPackUI\\SocialMedia\\": "src/"
+      "ArtisanPackUI\\SocialMedia\\": "src/",
+      "ArtisanPackUI\\SocialMedia\\Database\\Factories\\": "database/factories/"
     }
   },
   "autoload-dev": {
