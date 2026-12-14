@@ -1,0 +1,16 @@
+# Keep tests, planning records and development tooling out of the Composer dist archive.
+
+/.github                export-ignore
+/.planning              export-ignore
+/tests                  export-ignore
+/docs                   export-ignore
+/.idea                  export-ignore
+
+/.coderabbit.yaml       export-ignore
+/.php-cs-fixer.dist.php export-ignore
+/phpcs.xml              export-ignore
+/phpunit.xml            export-ignore
+
+/CONTRIBUTING.md        export-ignore
+/.gitignore             export-ignore
+/.gitattributes         export-ignore
