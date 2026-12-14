@@ -3,7 +3,7 @@
 /**
  * Social media package configuration.
  *
- * Later issues add their own keys here (publishing, media).
+ * Later issues add their own keys here (media).
  *
  * @package    ArtisanPack_UI
  * @subpackage SocialMedia
@@ -41,6 +41,30 @@ return [
 	'queue' => [
 		'connection' => env( 'SOCIAL_QUEUE_CONNECTION' ),
 		'name'       => env( 'SOCIAL_QUEUE' ),
+	],
+
+	/*
+	|--------------------------------------------------------------------------
+	| Publishing
+	|--------------------------------------------------------------------------
+	|
+	| grace_minutes:               how late a due post may still be sent before
+	|                              it becomes `missed`.
+	| stale_minutes:               how long a send may stay in flight before the
+	|                              reaper treats it as abandoned.
+	| max_attempts:                send attempts per target, per round of retries.
+	| backoff_seconds:             the delays before attempts 2, 3 and so on.
+	| max_rate_limit_wait_minutes: the longest a target waits out a rate limit
+	|                              before it fails.
+	|
+	*/
+
+	'publishing' => [
+		'grace_minutes'               => 60,
+		'stale_minutes'               => 15,
+		'max_attempts'                => 3,
+		'backoff_seconds'             => [ 60, 300 ],
+		'max_rate_limit_wait_minutes' => 360,
 	],
 
 ];
