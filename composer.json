@@ -1,0 +1,79 @@
+{
+  "name": "artisanpack-ui/social-media",
+  "description": "Social media publishing engine for Laravel: network clients, scheduled and threaded posts, and account and post metrics for Mastodon, Bluesky and Tumblr.",
+  "type": "library",
+  "license": "MIT",
+  "keywords": [
+    "laravel",
+    "social-media",
+    "mastodon",
+    "bluesky",
+    "tumblr",
+    "scheduling",
+    "artisanpack-ui"
+  ],
+  "authors": [
+    {
+      "name": "Jacob Martella",
+      "email": "me@jacobmartella.com"
+    }
+  ],
+  "require": {
+    "php": "^8.3",
+    "artisanpack-ui/core": "^1.3",
+    "illuminate/console": "^12.0|^13.0",
+    "illuminate/database": "^12.0|^13.0",
+    "illuminate/http": "^12.0|^13.0",
+    "illuminate/queue": "^12.0|^13.0",
+    "illuminate/support": "^12.0|^13.0"
+  },
+  "require-dev": {
+    "artisanpack-ui/code-style": "^1.1",
+    "artisanpack-ui/code-style-pint": "^1.1",
+    "dealerdirect/phpcodesniffer-composer-installer": "^1.0",
+    "friendsofphp/php-cs-fixer": "^3.75",
+    "laravel/pint": "^1.26",
+    "orchestra/testbench": "^10.0|^11.0",
+    "pestphp/pest": "^3.8|^4.0|^5.0",
+    "pestphp/pest-plugin-laravel": "^3.2|^4.0|^5.0"
+  },
+  "autoload": {
+    "psr-4": {
+      "ArtisanPackUI\\SocialMedia\\": "src/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "Tests\\": "tests/"
+    }
+  },
+  "scripts": {
+    "lint": [
+      "./vendor/bin/php-cs-fixer fix --dry-run --diff",
+      "./vendor/bin/phpcs"
+    ],
+    "fix": "./vendor/bin/php-cs-fixer fix",
+    "cs": "./vendor/bin/phpcs",
+    "cs:fix": "./vendor/bin/phpcbf",
+    "test": "./vendor/bin/pest"
+  },
+  "extra": {
+    "laravel": {
+      "providers": [
+        "ArtisanPackUI\\SocialMedia\\SocialMediaServiceProvider"
+      ],
+      "aliases": {
+        "SocialMedia": "ArtisanPackUI\\SocialMedia\\Facades\\SocialMedia"
+      }
+    }
+  },
+  "config": {
+    "allow-plugins": {
+      "dealerdirect/phpcodesniffer-composer-installer": true,
+      "pestphp/pest-plugin": true
+    },
+    "sort-packages": true
+  },
+  "minimum-stability": "stable",
+  "prefer-stable": true
+}
