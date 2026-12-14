@@ -101,6 +101,9 @@ it( 'rejects dates that only a lenient parser would accept', function ( string $
 	'space separator'     => [ '2026-12-14 12:05:00Z' ],
 	'impossible date'     => [ '2026-02-30T12:00:00Z' ],
 	'impossible HTTP day' => [ 'Mon, 31 Feb 2026 12:00:00 GMT' ],
+	'offset minutes'      => [ '2026-12-14T12:00:00+00:99' ],
+	'offset hours'        => [ '2026-12-14T12:00:00+24:00' ],
+	'hour overflow'       => [ '2026-12-14T25:00:00Z' ],
 ] );
 
 it( 'ignores a wrong weekday in an HTTP date', function (): void {
@@ -112,9 +115,23 @@ it( 'reads ISO times with fractional seconds and offsets', function ( string $va
 } )->with( [
 	'Z'               => [ '2026-12-14T12:05:00Z', 300 ],
 	'milliseconds'    => [ '2026-12-14T12:05:00.000Z', 300 ],
-	'microseconds'    => [ '2026-12-14T12:05:00.123456+00:00', 300 ],
+	'microseconds'    => [ '2026-12-14T12:05:00.123456+00:00', 301 ],
 	'positive offset' => [ '2026-12-14T13:05:00+01:00', 300 ],
 ] );
+
+it( 'rounds a fractional wait up instead of truncating it', function (): void {
+	expect( RateLimitHeaders::retryAfter( [ 'X-RateLimit-Reset' => '2026-12-14T12:00:00.500Z' ], $this->now ) )->toBe( 1 );
+} );
+
+it( 'accounts for the fraction of the current second in an epoch reset', function (): void {
+	$now = CarbonImmutable::parse( '2026-12-14T12:00:00.400000Z' );
+
+	expect( RateLimitHeaders::retryAfter( [ 'ratelimit-reset' => (string) ( $now->getTimestamp() + 10 ) ], $now ) )->toBe( 10 );
+} );
+
+it( 'falls through an invalid offset to the next header', function (): void {
+	expect( RateLimitHeaders::retryAfter( [ 'X-RateLimit-Reset' => '2026-12-14T12:00:00+00:99', 'ratelimit-reset' => '20' ], $this->now ) )->toBe( 20 );
+} );
 
 it( 'does not depend on the default timezone', function (): void {
 	$default = date_default_timezone_get();

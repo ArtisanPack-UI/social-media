@@ -140,7 +140,7 @@ final class RateLimitHeaders
 			}
 
 			if ( $allowEpoch && $number >= self::EPOCH_THRESHOLD ) {
-				$number -= $now->getTimestamp();
+				$number -= $now->getTimestamp() + ( (int) $now->format( 'u' ) / 1000000 );
 			}
 
 			return self::clamp( $number );
@@ -148,11 +148,11 @@ final class RateLimitHeaders
 
 		$at = self::parseDate( $value );
 
-		return null === $at ? null : self::clamp( $at->getTimestamp() - $now->getTimestamp() );
+		return null === $at ? null : self::clamp( $now->diffInSeconds( $at ) );
 	}
 
 	/**
-	 * Parses an HTTP date or an ISO 8601 time with an explicit offset, and nothing else.
+	 * Parses an HTTP date or an ISO 8601 time with a valid explicit offset, and nothing else.
 	 *
 	 * Lenient parsing would accept relative phrases such as `tomorrow`, read
 	 * against the real clock, so only these exact shapes are allowed. The
@@ -169,7 +169,7 @@ final class RateLimitHeaders
 	{
 		if ( 1 === preg_match( '/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2}) GMT$/', $value, $matches ) ) {
 			$parsed = DateTimeImmutable::createFromFormat( '!d M Y H:i:s', $matches[1], new DateTimeZone( 'UTC' ) );
-		} elseif ( 1 === preg_match( '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/', $value, $matches ) ) {
+		} elseif ( 1 === preg_match( '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/', $value, $matches ) ) {
 			$format = isset( $matches[1] ) && '' !== $matches[1] ? '!Y-m-d\\TH:i:s.uP' : '!Y-m-d\\TH:i:sP';
 			$parsed = DateTimeImmutable::createFromFormat( $format, $value );
 		} else {
@@ -184,7 +184,7 @@ final class RateLimitHeaders
 	}
 
 	/**
-	 * Rounds a wait up to whole seconds and keeps it between 0 and MAX_RETRY_AFTER.
+	 * Rounds a wait, computed with microsecond precision, up to whole seconds and keeps it between 0 and MAX_RETRY_AFTER.
 	 *
 	 * @since 1.0.0
 	 *

@@ -61,3 +61,10 @@ it( 'compares instants across timezones', function (): void {
 it( 'covers a retry under a very large window without overflowing', function (): void {
 	expect( IdempotencyGuarantee::forSeconds( PHP_INT_MAX )->covers( $this->first, $this->first->addYears( 100 ) ) )->toBeTrue();
 } );
+
+it( 'compares elapsed time with microsecond precision', function (): void {
+	$first = CarbonImmutable::parse( '2026-12-14T00:00:00.900000Z' );
+
+	expect( IdempotencyGuarantee::forSeconds( 1 )->covers( $first, CarbonImmutable::parse( '2026-12-14T00:00:01.100000Z' ) ) )->toBeTrue()
+		->and( IdempotencyGuarantee::forSeconds( 1 )->covers( $first, CarbonImmutable::parse( '2026-12-14T00:00:01.900000Z' ) ) )->toBeFalse();
+} );

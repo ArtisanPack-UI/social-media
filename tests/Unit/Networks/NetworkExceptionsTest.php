@@ -59,7 +59,7 @@ it( 'makes a rate limit always retryable', function (): void {
 } );
 
 it( 'derives retryAt from retryAfter', function (): void {
-	CarbonImmutable::setTestNow( '2026-12-14 12:00:00' );
+	CarbonImmutable::setTestNow( '2026-12-14 12:00:00 UTC' );
 
 	$exception = new RateLimitedException( 'Slow down.', 'bluesky', 'publish', retryAfter: 90 );
 
@@ -69,7 +69,7 @@ it( 'derives retryAt from retryAfter', function (): void {
 } );
 
 it( 'derives retryAfter from retryAt', function (): void {
-	CarbonImmutable::setTestNow( '2026-12-14 12:00:00' );
+	CarbonImmutable::setTestNow( '2026-12-14 12:00:00 UTC' );
 
 	$retryAt   = CarbonImmutable::parse( '2026-12-15 00:00:00', 'UTC' );
 	$exception = new RateLimitedException( 'Daily post limit reached.', 'tumblr', 'publish', retryAt: $retryAt );
@@ -79,7 +79,7 @@ it( 'derives retryAfter from retryAt', function (): void {
 } );
 
 it( 'keeps both values when the network reports both', function (): void {
-	CarbonImmutable::setTestNow( '2026-12-14 12:00:00' );
+	CarbonImmutable::setTestNow( '2026-12-14 12:00:00 UTC' );
 
 	$retryAt   = CarbonImmutable::parse( '2026-12-14 18:00:00', 'UTC' );
 	$exception = new RateLimitedException( 'Slow down.', 'tumblr', 'publish', retryAfter: 5, retryAt: $retryAt );
@@ -89,7 +89,7 @@ it( 'keeps both values when the network reports both', function (): void {
 } );
 
 it( 'falls back to the default wait when the network reports neither', function (): void {
-	CarbonImmutable::setTestNow( '2026-12-14 12:00:00' );
+	CarbonImmutable::setTestNow( '2026-12-14 12:00:00 UTC' );
 
 	$exception = new RateLimitedException( 'Slow down.', 'mastodon', 'publish' );
 
@@ -98,14 +98,14 @@ it( 'falls back to the default wait when the network reports neither', function 
 } );
 
 it( 'never reports a negative wait', function (): void {
-	CarbonImmutable::setTestNow( '2026-12-14 12:00:00' );
+	CarbonImmutable::setTestNow( '2026-12-14 12:00:00 UTC' );
 
 	expect( ( new RateLimitedException( 'Slow down.', 'tumblr', 'publish', retryAt: CarbonImmutable::parse( '2026-12-14 11:00:00', 'UTC' ) ) )->retryAfter )->toBe( 0 )
 		->and( ( new RateLimitedException( 'Slow down.', 'tumblr', 'publish', retryAfter: -5 ) )->retryAfter )->toBe( 0 );
 } );
 
 it( 'caps the wait and keeps retryAt in the future for huge values', function (): void {
-	CarbonImmutable::setTestNow( '2026-12-14 12:00:00' );
+	CarbonImmutable::setTestNow( '2026-12-14 12:00:00 UTC' );
 
 	$fromSeconds = new RateLimitedException( 'Slow down.', 'bluesky', 'publish', retryAfter: PHP_INT_MAX );
 	$fromTime    = new RateLimitedException( 'Slow down.', 'tumblr', 'publish', retryAt: CarbonImmutable::parse( '2099-01-01 00:00:00', 'UTC' ) );
@@ -114,4 +114,12 @@ it( 'caps the wait and keeps retryAt in the future for huge values', function ()
 		->and( $fromSeconds->retryAt->toIso8601String() )->toBe( '2026-12-15T12:00:00+00:00' )
 		->and( $fromTime->retryAfter )->toBe( RateLimitHeaders::MAX_RETRY_AFTER )
 		->and( $fromTime->retryAt->toIso8601String() )->toBe( '2026-12-15T12:00:00+00:00' );
+} );
+
+it( 'rounds a fractional remaining interval up', function (): void {
+	CarbonImmutable::setTestNow( '2026-12-14 12:00:00.100000 UTC' );
+
+	$exception = new RateLimitedException( 'Slow down.', 'tumblr', 'publish', retryAt: CarbonImmutable::parse( '2026-12-14T12:00:00.900000Z' ) );
+
+	expect( $exception->retryAfter )->toBe( 1 );
 } );

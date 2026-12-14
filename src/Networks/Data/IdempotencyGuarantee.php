@@ -88,8 +88,9 @@ final readonly class IdempotencyGuarantee
 	/**
 	 * Checks whether a retry at `$now` is still deduplicated.
 	 *
-	 * The window is half-open: a retry exactly `$seconds` after the first
-	 * attempt is no longer covered. A zero window covers nothing, even when
+	 * Elapsed time is compared with microsecond precision, and the window is
+	 * half-open: a retry exactly `$seconds` after the first attempt is no
+	 * longer covered. A zero window covers nothing, even when
 	 * clock skew puts `$now` before the first attempt.
 	 *
 	 * @since 1.0.0
@@ -109,6 +110,6 @@ final readonly class IdempotencyGuarantee
 			return false;
 		}
 
-		return $now->getTimestamp() - $firstAttemptAt->getTimestamp() < $this->seconds;
+		return $firstAttemptAt->diffInSeconds( $now ) < $this->seconds;
 	}
 }

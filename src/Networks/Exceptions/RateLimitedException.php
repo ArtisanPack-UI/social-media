@@ -21,7 +21,7 @@ use Throwable;
  * The network refused the request because of a rate limit. Always retryable.
  *
  * Give whichever of `retryAfter` and `retryAt` the network reported; the
- * other is derived from it. With neither, the retry waits DEFAULT_RETRY_AFTER
+ * other is derived from it, rounding any fraction of a second up. With neither, the retry waits DEFAULT_RETRY_AFTER
  * seconds. Tumblr's daily post cap sets `retryAt` to the cap's reset time.
  * The wait is capped at RateLimitHeaders::MAX_RETRY_AFTER, and a `retryAt`
  * beyond the cap is moved back to it.
@@ -91,7 +91,7 @@ class RateLimitedException extends RejectedException
 		if ( null === $retryAfter ) {
 			$retryAfter = null === $retryAt
 				? self::DEFAULT_RETRY_AFTER
-				: max( 0, $retryAt->getTimestamp() - $now->getTimestamp() );
+				: (int) min( RateLimitHeaders::MAX_RETRY_AFTER, max( 0, ceil( $now->diffInSeconds( $retryAt ) ) ) );
 		}
 
 		$this->retryAfter = min( RateLimitHeaders::MAX_RETRY_AFTER, max( 0, $retryAfter ) );
