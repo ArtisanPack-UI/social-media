@@ -58,6 +58,8 @@ class ContentValidator
 	/**
 	 * Checks a saved target, with its account's capabilities.
 	 *
+	 * Violations carry each segment's saved position, which may have gaps.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @param  SocialPostTarget  $target  The target.
@@ -74,11 +76,12 @@ class ContentValidator
 
 		$segments = $target->segments
 			->sortBy( 'position' )
-			->map( static fn ( SocialPostSegment $segment ): array => [ 'body' => $segment->body, 'media' => $segment->media ] )
-			->values()
+			->mapWithKeys( fn ( SocialPostSegment $segment ): array => [
+				$segment->position => $this->normalizeSegment( [ 'body' => $segment->body, 'media' => $segment->media ] ),
+			] )
 			->all();
 
-		return $this->validate( $capabilities, $segments, null !== $target->link || null !== $target->link_preview );
+		return $this->check( $capabilities, $segments, null !== $target->link || null !== $target->link_preview );
 	}
 
 	/**
@@ -90,30 +93,11 @@ class ContentValidator
 	 * @param  list<array{body: string, media?: list<array<string, mixed>>|null}|string>  $segments      Each segment's body, or its body and media, in order.
 	 * @param  bool                                                                      $hasLink       Whether the target has a link to preview.
 	 *
-	 * @return list<Violation> The violations: thread support first, then each segment's, then the link card. No segments at all is `text_empty`.
+	 * @return list<Violation> The violations: thread support first, then each segment's, then the link card. No segments at all is `text_empty`. Segments are numbered by their order in the list.
 	 */
 	public function validate( NetworkCapabilities $capabilities, array $segments, bool $hasLink = false ): array
 	{
-		$segments   = array_values( array_map( [ $this, 'normalizeSegment' ], $segments ) );
-		$violations = [];
-
-		if ( [] === $segments ) {
-			return [ Violation::make( Violation::TEXT_EMPTY, segment: 0 ) ];
-		}
-
-		if ( count( $segments ) > 1 && ! $capabilities->supports( Feature::THREADS ) ) {
-			$violations[] = Violation::make( Violation::THREAD_UNSUPPORTED );
-		}
-
-		foreach ( $segments as $position => $segment ) {
-			array_push( $violations, ...$this->validateSegment( $capabilities, $segment['body'], $segment['media'], $position ) );
-		}
-
-		if ( $hasLink && [] !== ( $segments[0]['media'] ?? [] ) && ! $capabilities->supports( Feature::LINK_CARD_WITH_MEDIA ) ) {
-			$violations[] = Violation::make( Violation::LINK_CARD_DROPPED, segment: 0 );
-		}
-
-		return $violations;
+		return $this->check( $capabilities, array_values( array_map( [ $this, 'normalizeSegment' ], $segments ) ), $hasLink );
 	}
 
 	/**
@@ -166,6 +150,42 @@ class ContentValidator
 			if ( $length > $altText->maxLength ) {
 				$violations[] = Violation::make( Violation::ALT_TEXT_TOO_LONG, segment: $position, index: $index, limit: $altText->maxLength, actual: $length );
 			}
+		}
+
+		return $violations;
+	}
+
+	/**
+	 * Checks normalized segments keyed by position.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  NetworkCapabilities                                  $capabilities  The network's capabilities.
+	 * @param  array<int, array{body: string, media: list<mixed>}>  $segments      The segments, keyed by position, in order.
+	 * @param  bool                                                 $hasLink       Whether the target has a link to preview.
+	 *
+	 * @return list<Violation> The violations.
+	 */
+	protected function check( NetworkCapabilities $capabilities, array $segments, bool $hasLink ): array
+	{
+		$violations = [];
+
+		if ( [] === $segments ) {
+			return [ Violation::make( Violation::TEXT_EMPTY, segment: 0 ) ];
+		}
+
+		if ( count( $segments ) > 1 && ! $capabilities->supports( Feature::THREADS ) ) {
+			$violations[] = Violation::make( Violation::THREAD_UNSUPPORTED );
+		}
+
+		foreach ( $segments as $position => $segment ) {
+			array_push( $violations, ...$this->validateSegment( $capabilities, $segment['body'], $segment['media'], $position ) );
+		}
+
+		$first = array_key_first( $segments );
+
+		if ( $hasLink && [] !== $segments[ $first ]['media'] && ! $capabilities->supports( Feature::LINK_CARD_WITH_MEDIA ) ) {
+			$violations[] = Violation::make( Violation::LINK_CARD_DROPPED, segment: $first );
 		}
 
 		return $violations;

@@ -169,7 +169,8 @@ class BlueskyTextCounter implements TextCounter
 	 * Shortens one URL with the official app's `toShortUrl` rule. Anything that isn't an http(s) URL is returned unchanged.
 	 *
 	 * The host is normalized and the path percent-encoded the way a browser's
-	 * URL parser does it. Hosts with non-ASCII characters are converted to
+	 * URL parser does it. Non-ASCII bytes are percent-encoded before parsing,
+	 * because parse_url() mangles some of them, and the host is decoded again. Hosts with non-ASCII characters are converted to
 	 * punycode only when the `intl` extension is available.
 	 *
 	 * @since 1.0.0
@@ -180,7 +181,7 @@ class BlueskyTextCounter implements TextCounter
 	 */
 	public function shortUrl( string $url ): string
 	{
-		$parts = parse_url( $this->normalizeSlashes( $url ) );
+		$parts = parse_url( $this->encode( $this->normalizeSlashes( $url ), '' ) );
 
 		if ( false === $parts || ! isset( $parts['scheme'], $parts['host'] ) || '' === $parts['host'] ) {
 			return $url;
@@ -192,7 +193,7 @@ class BlueskyTextCounter implements TextCounter
 			return $url;
 		}
 
-		$host = $this->normalizeHost( $parts['host'] );
+		$host = $this->normalizeHost( rawurldecode( $parts['host'] ) );
 		$port = $parts['port'] ?? null;
 
 		if ( null !== $port && ! ( 'http' === $scheme && 80 === $port ) && ! ( 'https' === $scheme && 443 === $port ) ) {
@@ -218,10 +219,13 @@ class BlueskyTextCounter implements TextCounter
 	}
 
 	/**
-	 * Turns backslashes before the query or fragment into slashes, as the URL standard does for http(s).
+	 * Normalizes slashes the way the URL standard does for http(s), before the URL is parsed.
 	 *
-	 * Without this, `https://evil.example\\@bank.com/` would parse with the host
-	 * `bank.com`, while a browser, and the link facet, go to `evil.example`.
+	 * Backslashes before the query or fragment become slashes. Without this,
+	 * `https://evil.example\\@bank.com/` would parse with the host `bank.com`,
+	 * while a browser, and the link facet, go to `evil.example`. Any number of
+	 * slashes after the scheme becomes `//`, so `https:///example.com` has the
+	 * host `example.com`, as it does in a browser.
 	 *
 	 * @since 1.0.0
 	 *
@@ -233,7 +237,9 @@ class BlueskyTextCounter implements TextCounter
 	{
 		$end = strcspn( $url, '?#' );
 
-		return str_replace( '\\', '/', substr( $url, 0, $end ) ) . substr( $url, $end );
+		$before = str_replace( '\\', '/', substr( $url, 0, $end ) );
+
+		return (string) preg_replace( '#^(https?:)/*#i', '$1//', $before ) . substr( $url, $end );
 	}
 
 	/**
@@ -296,7 +302,7 @@ class BlueskyTextCounter implements TextCounter
 	protected function normalizeHost( string $host ): string
 	{
 		if ( 1 === preg_match( '/[^\x00-\x7F]/', $host ) && function_exists( 'idn_to_ascii' ) ) {
-			$ascii = idn_to_ascii( $host, IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46 );
+			$ascii = idn_to_ascii( $host, IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46 );
 
 			if ( false !== $ascii ) {
 				return $ascii;

@@ -169,6 +169,20 @@ it( 'validates a saved target with its account\'s capabilities', function (): vo
 	] );
 } );
 
+it( 'reports saved segment positions, gaps included', function (): void {
+	SocialMedia::networks()->extend( 'bluesky', static fn (): CapableNetworkDriver => new CapableNetworkDriver( 'bluesky', static fn () => BlueskyCapabilities::make(), true ) );
+
+	$account = SocialAccount::factory()->create( [ 'network' => 'bluesky' ] );
+	$target  = SocialPost::factory()->create()->addTarget( $account, [ 'First', [ 'body' => str_repeat( 'a', 301 ), 'media' => images( 1 ) ] ], 'https://example.com' );
+
+	$target->segments->firstWhere( 'position', 0 )->delete();
+
+	expect( violationSummary( SocialMedia::validator()->validateTarget( $target->fresh() ) ) )->toBe( [
+		[ Violation::TEXT_TOO_LONG, 1, null ],
+		[ Violation::LINK_CARD_DROPPED, 1, null ],
+	] );
+} );
+
 it( 'reports a dropped link card from a saved target\'s link preview', function (): void {
 	SocialMedia::networks()->extend( 'bluesky', static fn (): CapableNetworkDriver => new CapableNetworkDriver( 'bluesky', static fn () => BlueskyCapabilities::make(), true ) );
 

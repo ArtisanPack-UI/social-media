@@ -15,6 +15,7 @@ namespace ArtisanPackUI\SocialMedia\Networks\Mastodon;
 
 use ArtisanPackUI\SocialMedia\Networks\Capabilities\Counters\TextCounter;
 use ArtisanPackUI\SocialMedia\Networks\Capabilities\TextLimits;
+use Generator;
 
 /**
  * The `mastodon` counting rule, mirroring Mastodon's StatusLengthValidator.
@@ -107,6 +108,9 @@ class MastodonTextCounter implements TextCounter
 	/**
 	 * Measures the text with URLs and remote mentions rewritten.
 	 *
+	 * A count too large for an integer, from an absurd URL weight, saturates
+	 * at PHP_INT_MAX, which is still over any length limit.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @param  string      $text    The segment body.
@@ -119,7 +123,18 @@ class MastodonTextCounter implements TextCounter
 		$countable = $this->countableText( $text );
 		$urlLength = $limits->urlLength ?? self::DEFAULT_URL_LENGTH;
 
-		return $limits->unit->measure( $countable['text'] ) + $countable['urls'] * ( $urlLength - 1 );
+		$length = $limits->unit->measure( $countable['text'] );
+		$extra  = max( 0, $urlLength - 1 );
+
+		if ( 0 === $countable['urls'] || 0 === $extra ) {
+			return $length;
+		}
+
+		if ( $extra > intdiv( PHP_INT_MAX - $length, $countable['urls'] ) ) {
+			return PHP_INT_MAX;
+		}
+
+		return $length + $countable['urls'] * $extra;
 	}
 
 	/**
@@ -156,12 +171,11 @@ class MastodonTextCounter implements TextCounter
 			return [ 'text' => '', 'urls' => 0 ];
 		}
 
-		$entities = $this->withoutOverlaps( [ ...$this->urls( $text ), ...$this->mentions( $text ) ] );
-		$result   = '';
-		$offset   = 0;
-		$urls     = 0;
+		$result = '';
+		$offset = 0;
+		$urls   = 0;
 
-		foreach ( $entities as $entity ) {
+		foreach ( $this->entities( $text ) as $entity ) {
 			$result .= substr( $text, $offset, $entity['start'] - $offset ) . $entity['replacement'];
 			$offset  = $entity['end'];
 
@@ -174,36 +188,75 @@ class MastodonTextCounter implements TextCounter
 	}
 
 	/**
+	 * Yields the URLs and mentions in order, skipping any that overlap an earlier one.
+	 *
+	 * Both lists are streamed and merged, so memory stays flat however many
+	 * entities the text has. A URL wins over a mention that starts at the same place.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string  $text  The text.
+	 *
+	 * @return Generator<int, array{start: int, end: int, replacement: string, url: bool}> The entities.
+	 */
+	protected function entities( string $text ): Generator
+	{
+		$urls     = $this->urls( $text );
+		$mentions = $this->mentions( $text );
+		$end      = 0;
+
+		while ( $urls->valid() || $mentions->valid() ) {
+			$url     = $urls->valid() ? $urls->current() : null;
+			$mention = $mentions->valid() ? $mentions->current() : null;
+
+			if ( null !== $url && ( null === $mention || $url['start'] <= $mention['start'] ) ) {
+				$entity = $url;
+				$urls->next();
+			} else {
+				$entity = $mention;
+				$mentions->next();
+			}
+
+			if ( null === $entity || $entity['start'] < $end ) {
+				continue;
+			}
+
+			$end = $entity['end'];
+
+			yield $entity;
+		}
+	}
+
+	/**
 	 * Finds the http(s) URLs, trimming trailing punctuation and unbalanced closing brackets.
 	 *
 	 * @since 1.0.0
 	 *
 	 * @param  string  $text  The text.
 	 *
-	 * @return list<array{start: int, end: int, replacement: string, url: bool}> Byte ranges and their replacements.
+	 * @return Generator<int, array{start: int, end: int, replacement: string, url: bool}> Byte ranges and their replacements, in order.
 	 */
-	protected function urls( string $text ): array
+	protected function urls( string $text ): Generator
 	{
-		preg_match_all( self::URL_PATTERN, $text, $matches, PREG_OFFSET_CAPTURE );
+		$offset = 0;
 
-		$urls = [];
+		while ( 1 === preg_match( self::URL_PATTERN, $text, $match, PREG_OFFSET_CAPTURE, $offset ) ) {
+			[ $url, $start ] = $match[0];
 
-		foreach ( $matches[0] as [ $url, $start ] ) {
-			$url = $this->trimUrl( $url );
+			$offset = $start + strlen( $url );
+			$url    = $this->trimUrl( $url );
 
 			if ( 1 !== preg_match( '~^https?://[^/?#]+~i', $url ) ) {
 				continue;
 			}
 
-			$urls[] = [
+			yield [
 				'start'       => $start,
 				'end'         => $start + strlen( $url ),
 				'replacement' => self::URL_PLACEHOLDER,
 				'url'         => true,
 			];
 		}
-
-		return $urls;
 	}
 
 	/**
@@ -213,16 +266,15 @@ class MastodonTextCounter implements TextCounter
 	 *
 	 * @param  string  $text  The text.
 	 *
-	 * @return list<array{start: int, end: int, replacement: string, url: bool}> Byte ranges and their replacements.
+	 * @return Generator<int, array{start: int, end: int, replacement: string, url: bool}> Byte ranges and their replacements, in order.
 	 */
-	protected function mentions( string $text ): array
+	protected function mentions( string $text ): Generator
 	{
 		if ( ! str_contains( $text, '@' ) ) {
-			return [];
+			return;
 		}
 
-		$mentions = [];
-		$offset   = 0;
+		$offset = 0;
 
 		while ( 1 === preg_match( self::MENTION_PATTERN, $text, $match, PREG_OFFSET_CAPTURE, $offset ) ) {
 			[ $screenName, $nameStart ] = $match[1];
@@ -234,15 +286,13 @@ class MastodonTextCounter implements TextCounter
 				continue;
 			}
 
-			$mentions[] = [
+			yield [
 				'start'       => $nameStart - 1,
 				'end'         => $end,
 				'replacement' => '@' . explode( '@', $screenName, 2 )[0],
 				'url'         => false,
 			];
 		}
-
-		return $mentions;
 	}
 
 	/**
@@ -280,33 +330,5 @@ class MastodonTextCounter implements TextCounter
 		}
 
 		return substr( $url, 0, $length );
-	}
-
-	/**
-	 * Sorts the entities and drops any that overlap an earlier one.
-	 *
-	 * @since 1.0.0
-	 *
-	 * @param  list<array{start: int, end: int, replacement: string, url: bool}>  $entities  The entities.
-	 *
-	 * @return list<array{start: int, end: int, replacement: string, url: bool}> The entities, in order.
-	 */
-	protected function withoutOverlaps( array $entities ): array
-	{
-		usort( $entities, static fn ( array $a, array $b ): int => $a['start'] <=> $b['start'] );
-
-		$kept = [];
-		$end  = 0;
-
-		foreach ( $entities as $entity ) {
-			if ( $entity['start'] < $end ) {
-				continue;
-			}
-
-			$kept[] = $entity;
-			$end    = $entity['end'];
-		}
-
-		return $kept;
 	}
 }

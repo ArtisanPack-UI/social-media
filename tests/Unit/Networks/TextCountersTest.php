@@ -52,6 +52,7 @@ it( 'counts every URL once and weighs it arithmetically', function (): void {
 
 	expect( $counter->countableText( 'a https://a.com b http://b.org @c@d.e' ) )->toBe( [ 'text' => 'a x b x @c', 'urls' => 2 ] )
 		->and( $counter->measure( 'see https://a.com', $limits ) )->toBe( 100_000_004 )
+		->and( $counter->measure( 'https://a.com https://b.com', new TextLimits( counter: 'mastodon', unit: TextUnit::Graphemes, urlLength: PHP_INT_MAX ) ) )->toBe( PHP_INT_MAX )
 		->and( $counter->measure( "https://a.com\u{0301}", new TextLimits( counter: 'mastodon', unit: TextUnit::Graphemes, urlLength: 23 ) ) )->toBe( 23 );
 } );
 
@@ -71,28 +72,32 @@ it( 'handles long adversarial Mastodon text in linear time', function ( string $
 it( 'shortens URLs the way the Bluesky app does', function ( string $url, string $short ): void {
 	expect( ( new BlueskyTextCounter() )->shortUrl( $url ) )->toBe( $short );
 } )->with( [
-	'root'                 => [ 'https://example.com', 'example.com' ],
-	'uppercase host'       => [ 'https://EXAMPLE.com/Path', 'example.com/Path' ],
-	'default https port'   => [ 'https://example.com:443/a', 'example.com/a' ],
-	'default http port'    => [ 'http://example.com:80/a', 'example.com/a' ],
-	'other port'           => [ 'https://example.com:8080/a', 'example.com:8080/a' ],
-	'user info'            => [ 'https://user:pass@example.com/a', 'example.com/a' ],
-	'fragment'             => [ 'https://example.com/#top', 'example.com#top' ],
-	'non-ascii path'       => [ "https://example.com/caf\u{00E9}", 'example.com/caf%C3%A9' ],
-	'long non-ascii path'  => [ "https://example.com/\u{00E9}\u{00E9}\u{00E9}", 'example.com/%C3%A9%C3%A9...' ],
-	'not a url'            => [ 'example.com/a/very/long/path', 'example.com/a/very/long/path' ],
-	'other scheme'         => [ 'ftp://example.com/a/very/long/path', 'ftp://example.com/a/very/long/path' ],
-	'no host'              => [ 'https://', 'https://' ],
-	'backslash host'       => [ 'https://evil.example\\@bank.com/login', 'evil.example/@bank.com/lo...' ],
-	'backslash in query'   => [ 'https://a.com/x?y=\\z', 'a.com/x?y=\\z' ],
-	'dot segments'         => [ 'http://a.com/a/../b/./c', 'a.com/b/c' ],
-	'trailing dot-dot'     => [ 'http://a.com/a/b/..', 'a.com/a/' ],
-	'dot-dot past root'    => [ 'http://a.com/..', 'a.com' ],
-	'encoded dot segment'  => [ 'http://a.com/a/%2e%2E/b', 'a.com/b' ],
+	'root'                   => [ 'https://example.com', 'example.com' ],
+	'uppercase host'         => [ 'https://EXAMPLE.com/Path', 'example.com/Path' ],
+	'default https port'     => [ 'https://example.com:443/a', 'example.com/a' ],
+	'default http port'      => [ 'http://example.com:80/a', 'example.com/a' ],
+	'other port'             => [ 'https://example.com:8080/a', 'example.com:8080/a' ],
+	'user info'              => [ 'https://user:pass@example.com/a', 'example.com/a' ],
+	'fragment'               => [ 'https://example.com/#top', 'example.com#top' ],
+	'non-ascii path'         => [ "https://example.com/caf\u{00E9}", 'example.com/caf%C3%A9' ],
+	'long non-ascii path'    => [ "https://example.com/\u{00E9}\u{00E9}\u{00E9}", 'example.com/%C3%A9%C3%A9...' ],
+	'not a url'              => [ 'example.com/a/very/long/path', 'example.com/a/very/long/path' ],
+	'other scheme'           => [ 'ftp://example.com/a/very/long/path', 'ftp://example.com/a/very/long/path' ],
+	'no host'                => [ 'https://', 'https://' ],
+	'percent-encoded host'   => [ 'http://%41.com/', 'a.com' ],
+	'extra slashes'          => [ 'https:///example.com/a', 'example.com/a' ],
+	'backslashes as slashes' => [ 'https:\\\\example.com\\a', 'example.com/a' ],
+	'backslash host'         => [ 'https://evil.example\\@bank.com/login', 'evil.example/@bank.com/lo...' ],
+	'backslash in query'     => [ 'https://a.com/x?y=\\z', 'a.com/x?y=\\z' ],
+	'dot segments'           => [ 'http://a.com/a/../b/./c', 'a.com/b/c' ],
+	'trailing dot-dot'       => [ 'http://a.com/a/b/..', 'a.com/a/' ],
+	'dot-dot past root'      => [ 'http://a.com/..', 'a.com' ],
+	'encoded dot segment'    => [ 'http://a.com/a/%2e%2E/b', 'a.com/b' ],
 ] );
 
 it( 'converts an international host to punycode when intl is available', function (): void {
-	expect( ( new BlueskyTextCounter() )->shortUrl( "https://b\u{00FC}cher.example/a" ) )->toBe( 'xn--bcher-kva.example/a' );
+	expect( ( new BlueskyTextCounter() )->shortUrl( "https://b\u{00FC}cher.example/a" ) )->toBe( 'xn--bcher-kva.example/a' )
+		->and( ( new BlueskyTextCounter() )->shortUrl( "https://fa\u{00DF}.example/" ) )->toBe( 'xn--fa-hia.example' );
 } )->skip( ! function_exists( 'idn_to_ascii' ), 'The intl extension is not installed.' );
 
 it( 'shortens only http(s) links in text', function ( string $text, string $sent ): void {

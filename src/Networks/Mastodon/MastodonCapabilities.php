@@ -200,14 +200,24 @@ final class MastodonCapabilities
 	 *
 	 * @param  array<string, mixed>  $limits  The cached limits.
 	 *
-	 * @return list<string>|null The image types, or null when the list is missing or has no images.
+	 * A well-formed list with no image types gives an empty list: the instance
+	 * accepts no images. A missing or malformed list gives null, so the stock
+	 * types apply.
+	 *
+	 * @return list<string>|null The image types, or null when the list is missing or malformed.
 	 */
 	private static function imageTypes( array $limits ): ?array
 	{
 		$types = $limits['supported_mime_types'] ?? null;
 
-		if ( ! is_array( $types ) ) {
+		if ( ! is_array( $types ) || ! array_is_list( $types ) ) {
 			return null;
+		}
+
+		foreach ( $types as $type ) {
+			if ( ! is_string( $type ) ) {
+				return null;
+			}
 		}
 
 		$images = array_values( array_unique( array_map(
@@ -215,6 +225,6 @@ final class MastodonCapabilities
 			array_filter( $types, static fn ( mixed $type ): bool => is_string( $type ) && str_starts_with( strtolower( $type ), 'image/' ) ),
 		) ) );
 
-		return [] === $images ? null : $images;
+		return $images;
 	}
 }

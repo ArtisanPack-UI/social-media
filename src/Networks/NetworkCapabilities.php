@@ -166,9 +166,10 @@ final readonly class NetworkCapabilities implements JsonSerializable
 	/**
 	 * Checks text against every text limit.
 	 *
-	 * Text that isn't valid UTF-8 is reported as `invalid_encoding`, and nothing else is checked.
-	 * Text that's empty or only whitespace is allowed when the post has images
-	 * and the network accepts that. Otherwise it's `text_empty`.
+	 * Text that isn't valid UTF-8 is reported as `invalid_encoding`, and nothing
+	 * else is checked. Text that's empty or only whitespace is `text_empty`,
+	 * unless the post has images and the network accepts that. Whitespace is
+	 * still held to the length, byte and line limits.
 	 *
 	 * @since 1.0.0
 	 *
@@ -183,8 +184,8 @@ final readonly class NetworkCapabilities implements JsonSerializable
 			return [ Violation::make( Violation::INVALID_ENCODING ) ];
 		}
 
-		if ( 1 === preg_match( '/\A[[:space:]]*\z/u', $text ) ) {
-			return ( $hasMedia && $this->text->emptyAllowedWithMedia ) ? [] : [ Violation::make( Violation::TEXT_EMPTY ) ];
+		if ( 1 === preg_match( '/\A[[:space:]]*\z/u', $text ) && ! ( $hasMedia && $this->text->emptyAllowedWithMedia ) ) {
+			return [ Violation::make( Violation::TEXT_EMPTY ) ];
 		}
 
 		$counter    = $this->counter();

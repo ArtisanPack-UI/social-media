@@ -187,7 +187,8 @@ it( 'keeps Mastodon stock values for missing or invalid instance limits', functi
 		'description_limit'     => 1.5,
 		'supported_mime_types'  => 'image/png',
 	] ],
-	'no image types' => [ [ 'supported_mime_types' => [ 'video/mp4', 42 ] ] ],
+	'malformed types' => [ [ 'supported_mime_types' => [ 'image/png', 42 ] ] ],
+	'types as a map'  => [ [ 'supported_mime_types' => [ 'a' => 'image/png' ] ] ],
 ] );
 
 it( 'gives Mastodon stock values without an account', function (): void {
@@ -265,4 +266,29 @@ it( 'compares image types without regard to case', function (): void {
 	expect( $images->accepts( 'image/jpeg' ) )->toBeTrue()
 		->and( $images->accepts( 'Image/Jpeg' ) )->toBeTrue()
 		->and( $images->accepts( 'image/png' ) )->toBeFalse();
+} );
+
+it( 'accepts no images from an instance that lists none', function (): void {
+	$capabilities = MastodonCapabilities::make( [ 'supported_mime_types' => [ 'video/mp4', 'audio/mpeg' ] ] );
+
+	expect( $capabilities->media->images->mimeTypes )->toBe( [] )
+		->and( $capabilities->media->images->accepts( 'image/jpeg' ) )->toBeFalse();
+} );
+
+it( 'reports an absurd Mastodon URL weight as too long rather than failing', function (): void {
+	$capabilities = MastodonCapabilities::make( [ 'characters_reserved_per_url' => PHP_INT_MAX ] );
+	$violations   = $capabilities->validateText( 'https://a.com https://b.com' );
+
+	expect( $violations )->toHaveCount( 1 )
+		->and( $violations[0]->code )->toBe( Violation::TEXT_TOO_LONG )
+		->and( $violations[0]->actual )->toBe( PHP_INT_MAX );
+} );
+
+it( 'holds whitespace-only text with media to the length limits', function (): void {
+	$bluesky = BlueskyCapabilities::make()->validateText( str_repeat( ' ', 3001 ), true );
+	$tumblr  = TumblrCapabilities::make()->validateText( str_repeat( ' ', 4097 ), true );
+
+	expect( array_map( fn ( Violation $violation ): string => $violation->code, $bluesky ) )->toBe( [ Violation::TEXT_TOO_LONG, Violation::TEXT_TOO_MANY_BYTES ] )
+		->and( array_map( fn ( Violation $violation ): string => $violation->code, $tumblr ) )->toBe( [ Violation::TEXT_BLOCK_TOO_LONG ] )
+		->and( BlueskyCapabilities::make()->validateText( '   ', true ) )->toBe( [] );
 } );
