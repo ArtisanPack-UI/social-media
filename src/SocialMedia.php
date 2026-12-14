@@ -13,6 +13,7 @@ declare( strict_types=1 );
 
 namespace ArtisanPackUI\SocialMedia;
 
+use ArtisanPackUI\SocialMedia\Networks\Capabilities\ContentValidator;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
 
 /**
@@ -49,5 +50,17 @@ class SocialMedia
 	public function networks(): NetworkRegistry
 	{
 		return $this->networks;
+	}
+
+	/**
+	 * Gets the validator that checks a target's content against its network's capabilities.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return ContentValidator The validator.
+	 */
+	public function validator(): ContentValidator
+	{
+		return new ContentValidator( $this->networks );
 	}
 }
