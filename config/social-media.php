@@ -34,7 +34,9 @@ return [
 	|--------------------------------------------------------------------------
 	|
 	| Every job the package dispatches runs on this connection and queue.
-	| Leave either value null to use the application's default.
+	| Leave either value null to use the application's default. A `sync`
+	| connection can't delay a job, so on it a send that would be retried
+	| after a backoff or a rate limit fails instead.
 	|
 	*/
 
@@ -42,6 +44,20 @@ return [
 		'connection' => env( 'SOCIAL_QUEUE_CONNECTION' ),
 		'name'       => env( 'SOCIAL_QUEUE' ),
 	],
+
+	/*
+	|--------------------------------------------------------------------------
+	| Publishing gate
+	|--------------------------------------------------------------------------
+	|
+	| The class the package asks before publishing. It implements
+	| ArtisanPackUI\SocialMedia\Contracts\PublishingGate. While it's closed,
+	| due posts wait and age into `missed`, so a staging copy of the site can't
+	| publish to real accounts. Null uses the always-open default.
+	|
+	*/
+
+	'publishing_gate' => null,
 
 	/*
 	|--------------------------------------------------------------------------

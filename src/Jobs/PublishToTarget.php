@@ -14,18 +14,22 @@ declare( strict_types=1 );
 namespace ArtisanPackUI\SocialMedia\Jobs;
 
 use ArtisanPackUI\SocialMedia\Models\SocialPostTarget;
+use ArtisanPackUI\SocialMedia\Publishing\TargetSender;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
-use LogicException;
 
 /**
  * Sends a target's segments in order.
  *
- * Runs on the configured `social-media.queue` connection and queue. The
- * publisher dispatches it; its handler arrives with the publish jobs (#10).
+ * The work is done by TargetSender: send-time validation, the claim, thread
+ * resume and the failure handling in decision record 0003. A retryable
+ * failure queues a new, delayed PublishToTarget rather than releasing this
+ * one, so the next attempt knows whether it counts towards `max_attempts`.
+ *
+ * Runs on the configured `social-media.queue` connection and queue.
  *
  * @package    ArtisanPack_UI
  * @subpackage SocialMedia
@@ -53,25 +57,26 @@ class PublishToTarget implements ShouldQueue
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param  SocialPostTarget  $target  The target.
+	 * @param  SocialPostTarget  $target        The target.
+	 * @param  bool              $countAttempt  Whether this attempt counts towards `max_attempts`. Not after a rate limit.
 	 */
-	public function __construct( public SocialPostTarget $target )
+	public function __construct( public SocialPostTarget $target, public bool $countAttempt = true )
 	{
 		$this->onConnection( config( 'social-media.queue.connection' ) );
 		$this->onQueue( config( 'social-media.queue.name' ) );
 	}
 
 	/**
-	 * Runs the job.
+	 * Sends the target.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @throws LogicException Until the publish jobs are implemented.
+	 * @param  TargetSender  $sender  The sender.
 	 *
 	 * @return void
 	 */
-	public function handle(): void
+	public function handle( TargetSender $sender ): void
 	{
-		throw new LogicException( sprintf( '%s has no handler yet.', static::class ) );
+		$sender->send( $this->target, $this->countAttempt );
 	}
 }

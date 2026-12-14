@@ -43,18 +43,6 @@ afterEach( function (): void {
 } );
 
 /**
- * Gets the first target of a new publishing post.
- *
- * @param  list<string>|string  $segments  The target's content.
- *
- * @return SocialPostTarget The target.
- */
-function publishingTarget( array|string $segments = 'Hello world' ): SocialPostTarget
-{
-	return postWithTarget( PostStatus::Publishing, $segments )->targets()->firstOrFail();
-}
-
-/**
  * Builds what a network returns for a published segment.
  *
  * @param  string  $id  The external post id.
