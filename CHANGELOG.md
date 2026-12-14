@@ -7,3 +7,4 @@ All notable changes to this package are documented here. The format is based on 
 ### Added
 
 - Package skeleton: service provider, `config/social-media.php` with queue settings, automatic migration loading, and the `SocialMedia` facade.
+- Testing utilities: `FakeSocialNetwork`, swapped in for any network key with `SocialMedia::fake()`. It records posts, threads and deletions; asserts on them, on scheduled posts and on double posts; scripts rejected, rate-limited, authentication and ambiguous failures for a chosen segment or operation; models each network's idempotency guarantee; and builds `ConnectedAccount`s so host connect flows can be tested without HTTP.
