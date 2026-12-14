@@ -15,6 +15,7 @@ namespace ArtisanPackUI\SocialMedia;
 
 use ArtisanPackUI\SocialMedia\Networks\Capabilities\ContentValidator;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
+use ArtisanPackUI\SocialMedia\Publishing\PublishingStatus;
 use ArtisanPackUI\SocialMedia\Publishing\SocialPublisher;
 use ArtisanPackUI\SocialMedia\Testing\FakeSocialNetwork;
 
@@ -64,6 +65,18 @@ class SocialMedia
 	public function publisher(): SocialPublisher
 	{
 		return app( SocialPublisher::class );
+	}
+
+	/**
+	 * Gets whether the scheduler and a queue worker are running, from the stamps `social-media:publish-due` keeps.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return PublishingStatus The status.
+	 */
+	public function status(): PublishingStatus
+	{
+		return app( PublishingStatus::class );
 	}
 
 	/**

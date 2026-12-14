@@ -92,8 +92,9 @@ class TargetSender
 	/**
 	 * Validates, claims and sends a `pending` target.
 	 *
-	 * Does nothing when the target isn't `pending` or its post isn't
-	 * `publishing`, as happens when a duplicate job arrives late.
+	 * Does nothing when the target isn't `pending`, its post isn't
+	 * `publishing`, or its `retry_at` is still ahead, as happens when a
+	 * duplicate job arrives late or early.
 	 *
 	 * @since 1.0.0
 	 *
@@ -107,6 +108,10 @@ class TargetSender
 		$target->refresh();
 
 		if ( TargetStatus::Pending !== $target->status || PostStatus::Publishing !== $target->post->status ) {
+			return;
+		}
+
+		if ( null !== $target->retry_at && $target->retry_at->greaterThan( CarbonImmutable::now( 'UTC' ) ) ) {
 			return;
 		}
 
@@ -152,6 +157,11 @@ class TargetSender
 	/**
 	 * Sends the target's unpublished segments in order, stopping at the first failure.
 	 *
+	 * The claim is renewed before each segment. When the reaper has taken the
+	 * target back in the meantime, this worker stops and leaves it to the job
+	 * the reaper dispatched. A retry that finds every segment already
+	 * published completes the target.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @param  SocialPostTarget                          $target    The claimed target.
@@ -176,6 +186,10 @@ class TargetSender
 				$references[ $index ] = $this->reference( $segment );
 
 				continue;
+			}
+
+			if ( ! $this->publisher->renewClaim( $target ) ) {
+				return;
 			}
 
 			$resend  = SegmentStatus::Publishing === $segment->status;
@@ -249,6 +263,8 @@ class TargetSender
 			$this->publisher->segmentPublished( $segment, $published );
 			$references[ $index ] = $published->reference;
 		}
+
+		$this->publisher->completeTarget( $target );
 	}
 
 	/**
@@ -567,7 +583,7 @@ class TargetSender
 	}
 
 	/**
-	 * Returns the target to `pending` and queues another attempt.
+	 * Returns the target to `pending`, records when the retry is due, and queues another attempt.
 	 *
 	 * @since 1.0.0
 	 *
@@ -579,7 +595,9 @@ class TargetSender
 	 */
 	protected function requeue( SocialPostTarget $target, DateTimeInterface|int $delay, bool $countAttempt ): void
 	{
-		$this->publisher->requeueTarget( $target );
+		$retryAt = $delay instanceof DateTimeInterface ? $delay : CarbonImmutable::now( 'UTC' )->addSeconds( $delay );
+
+		$this->publisher->requeueTarget( $target, $retryAt );
 
 		Bus::dispatch( ( new PublishToTarget( $target, $countAttempt ) )->delay( $delay )->afterCommit() );
 	}

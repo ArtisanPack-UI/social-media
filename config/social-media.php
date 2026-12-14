@@ -47,6 +47,22 @@ return [
 
 	/*
 	|--------------------------------------------------------------------------
+	| Cache store
+	|--------------------------------------------------------------------------
+	|
+	| Where the package keeps its bookkeeping: the "scheduler seen" and
+	| "worker seen" stamps, the markers that stop social-media:publish-due
+	| from dispatching a post twice, and the heartbeat job's lock. Use a store
+	| that supports atomic locks and is shared by every server that runs the
+	| scheduler or a worker, such as redis or database; the `array` store
+	| forgets everything between runs. Null uses the default.
+	|
+	*/
+
+	'cache_store' => env( 'SOCIAL_CACHE_STORE' ),
+
+	/*
+	|--------------------------------------------------------------------------
 	| Publishing gate
 	|--------------------------------------------------------------------------
 	|
@@ -67,7 +83,8 @@ return [
 	| grace_minutes:               how late a due post may still be sent before
 	|                              it becomes `missed`.
 	| stale_minutes:               how long a send may stay in flight before the
-	|                              reaper treats it as abandoned.
+	|                              reaper treats it as abandoned. At least 2: a
+	|                              send times out a minute before this.
 	| max_attempts:                send attempts per target, per round of retries.
 	| backoff_seconds:             the delays before attempts 2, 3 and so on.
 	| max_rate_limit_wait_minutes: the longest a target waits out a rate limit

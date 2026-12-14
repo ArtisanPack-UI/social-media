@@ -3,6 +3,8 @@
 declare( strict_types=1 );
 
 use ArtisanPackUI\SocialMedia\Facades\SocialMedia;
+use ArtisanPackUI\SocialMedia\Jobs\PublishToTarget;
+use ArtisanPackUI\SocialMedia\Models\SocialPostTarget;
 use ArtisanPackUI\SocialMedia\Publishing\PublishingSettings;
 use ArtisanPackUI\SocialMedia\Publishing\SocialPublisher;
 
@@ -63,3 +65,16 @@ it( 'resolves one publisher through the facade', function (): void {
 		->and( SocialMedia::publisher() )->toBe( app( SocialPublisher::class ) )
 		->and( SocialMedia::publisher()->settings() )->toBe( app( PublishingSettings::class ) );
 } );
+
+it( 'keeps stale_minutes at 2 or more, so a send always times out before the reaper takes it back', function ( int $configured, int $expected ): void {
+	config( [ 'social-media.publishing.stale_minutes' => $configured ] );
+
+	expect( app( PublishingSettings::class )->staleMinutes() )->toBe( $expected )
+		->and( ( new PublishToTarget( new SocialPostTarget() ) )->timeout )
+		->toBeLessThan( $expected * 60 );
+} )->with( [
+	'zero' => [ 0, 2 ],
+	'one'  => [ 1, 2 ],
+	'two'  => [ 2, 2 ],
+	'five' => [ 5, 5 ],
+] );

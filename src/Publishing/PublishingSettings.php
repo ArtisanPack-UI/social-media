@@ -27,6 +27,18 @@ namespace ArtisanPackUI\SocialMedia\Publishing;
 class PublishingSettings
 {
 	/**
+	 * The shortest stale threshold, in minutes.
+	 *
+	 * PublishToTarget times out a minute under the threshold and never under a
+	 * minute, so anything shorter would let the reaper take back a live send.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var int
+	 */
+	public const MIN_STALE_MINUTES = 2;
+
+	/**
 	 * How late a due post may still be sent, in minutes.
 	 *
 	 * @since 1.0.0
@@ -39,7 +51,7 @@ class PublishingSettings
 	}
 
 	/**
-	 * How long a send may stay in flight before the reaper treats it as abandoned, in minutes.
+	 * How long a send may stay in flight before the reaper treats it as abandoned, in minutes. At least 2.
 	 *
 	 * @since 1.0.0
 	 *
@@ -47,7 +59,7 @@ class PublishingSettings
 	 */
 	public function staleMinutes(): int
 	{
-		return $this->integer( 'stale_minutes', 15 );
+		return max( static::MIN_STALE_MINUTES, $this->integer( 'stale_minutes', 15 ) );
 	}
 
 	/**

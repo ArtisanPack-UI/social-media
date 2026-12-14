@@ -49,6 +49,7 @@ use InvalidArgumentException;
  * @property TargetErrorKind|null      $error_kind
  * @property int                       $attempts
  * @property CarbonImmutable|null      $publishing_started_at
+ * @property CarbonImmutable|null      $retry_at
  * @property CarbonImmutable|null      $published_at
  * @property CarbonImmutable|null      $created_at
  * @property CarbonImmutable|null      $updated_at
@@ -110,6 +111,7 @@ class SocialPostTarget extends Model
 		'error_kind'            => TargetErrorKind::class,
 		'attempts'              => 'integer',
 		'publishing_started_at' => UtcDateTime::class,
+		'retry_at'              => UtcDateTime::class,
 		'published_at'          => UtcDateTime::class,
 		'created_at'            => UtcDateTime::class,
 		'updated_at'            => UtcDateTime::class,

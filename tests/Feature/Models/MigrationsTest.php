@@ -49,7 +49,7 @@ it( 'stores time columns as date-times, not timestamps', function ( string $tabl
 } )->with( [
 	'accounts' => [ Tables::ACCOUNTS, [ 'connected_at', 'last_verified_at', 'created_at', 'updated_at' ] ],
 	'posts'    => [ Tables::POSTS, [ 'scheduled_at', 'created_at', 'updated_at' ] ],
-	'targets'  => [ Tables::POST_TARGETS, [ 'publishing_started_at', 'published_at', 'created_at', 'updated_at' ] ],
+	'targets'  => [ Tables::POST_TARGETS, [ 'publishing_started_at', 'retry_at', 'published_at', 'created_at', 'updated_at' ] ],
 	'segments' => [ Tables::POST_SEGMENTS, [ 'first_attempted_at', 'published_at', 'created_at', 'updated_at' ] ],
 ] );
 
