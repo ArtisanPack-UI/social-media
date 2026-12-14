@@ -191,7 +191,7 @@ A successful connect returns a `ConnectedAccount`:
 | Field | Type | |
 |---|---|---|
 | `network` | `string` | |
-| `externalId` | `string` | Mastodon account id, Bluesky DID, Tumblr blog UUID |
+| `externalId` | `string` | Mastodon `{account id}@{instance host}` (account ids are only unique per instance, see 0002), Bluesky DID, Tumblr blog UUID |
 | `handle`, `displayName`, `avatarUrl`, `profileUrl` | `?string` | |
 | `instanceUrl` | `?string` | Mastodon only |
 | `auth` | `AuthPayload` | Becomes the encrypted payload |
