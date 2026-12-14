@@ -15,6 +15,7 @@ declare( strict_types=1 );
 
 namespace ArtisanPackUI\SocialMedia;
 
+use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -38,6 +39,7 @@ class SocialMediaServiceProvider extends ServiceProvider
 	{
 		$this->mergeConfigFrom( $this->packagePath( 'config/social-media.php' ), 'social-media' );
 
+		$this->app->singleton( NetworkRegistry::class );
 		$this->app->singleton( SocialMedia::class );
 		$this->app->alias( SocialMedia::class, 'social-media' );
 	}
