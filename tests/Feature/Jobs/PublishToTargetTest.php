@@ -31,6 +31,7 @@ uses( RefreshDatabase::class );
 
 beforeEach( function (): void {
 	Bus::fake();
+	config( [ 'queue.default' => 'database' ] );
 	CarbonImmutable::setTestNow( CarbonImmutable::parse( '2026-12-14 12:00:00', 'UTC' ) );
 
 	$this->fake = SocialMedia::fake();
@@ -359,7 +360,7 @@ it( 'keeps a re-sent ambiguous segment unsafe when the re-send is refused', func
 	'retryable rejection' => fn (): FakeFailure => FakeFailure::rejected( 'Busy.', retryable: true, httpStatus: null ),
 ] );
 
-it( 'fails a re-sent ambiguous segment without returning it to pending when the re-send is rejected outright', function (): void {
+it( 'keeps the may-have-posted warning when a re-sent ambiguous segment is refused outright', function (): void {
 	$target = publishingTarget( [ 'One', 'Two' ] );
 	$this->fake->failSegment( 0, FakeFailure::ambiguous( landed: true ) );
 	$this->fake->failSegment( 0, FakeFailure::rejected( 'Refused.' ) );
@@ -367,8 +368,34 @@ it( 'fails a re-sent ambiguous segment without returning it to pending when the 
 	runTarget( $target );
 	$target = runTarget( $target );
 
-	expect( $target )->status->toBe( TargetStatus::Failed )->error_kind->toBe( TargetErrorKind::Rejected );
+	expect( $target )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Ambiguous )
+		->error->toBe( TargetSender::mayHavePostedMessage() . ' Refused.' );
 	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Failed, SegmentStatus::Pending ] );
+} );
+
+it( 'keeps the may-have-posted warning when the gate closes before a re-send', function (): void {
+	$target = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::ambiguous( landed: true ) );
+
+	runTarget( $target );
+
+	app()->instance( PublishingGate::class, new SwitchablePublishingGate( openChecks: 0, reason: 'Staging.' ) );
+
+	expect( runTarget( $target ) )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Ambiguous )
+		->error->toBe( TargetSender::mayHavePostedMessage() . ' Publishing is paused: Staging.' );
+} );
+
+it( 'reports a fresh refusal as rejected', function (): void {
+	$target = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::rejected( 'Refused.' ) );
+
+	expect( runTarget( $target ) )
+		->error_kind->toBe( TargetErrorKind::Rejected )
+		->error->toBe( 'Refused.' );
 } );
 
 it( 'fails an ambiguous send once its attempts run out', function (): void {
@@ -527,6 +554,25 @@ it( 'writes refreshed credentials to every account that shares the grant', funct
 		->and( $other->fresh()->auth->accessToken )->not->toBe( $refreshed->accessToken );
 } );
 
+it( 'leaves every account unchanged when a save of the refreshed credentials is refused', function (): void {
+	$grant  = (string) Str::uuid();
+	$target = publishingTarget();
+
+	$target->account->forceFill( [ 'auth' => new FakeAuthPayload( 'old-access', 'old-refresh', $grant ) ] )->save();
+	$sibling = SocialAccount::factory()->create( [ 'auth' => new FakeAuthPayload( 'old-access', 'old-refresh', $grant ) ] );
+
+	SocialAccount::saving( static fn ( SocialAccount $account ): bool => $account->getKey() !== $sibling->getKey() );
+
+	$this->fake->failSegment( 0, FakeFailure::authentication() );
+
+	expect( fn () => runTarget( $target ) )->toThrow( RuntimeException::class, 'was refused' );
+
+	expect( $target->account->fresh()->auth->accessToken )->toBe( 'old-access' )
+		->and( $sibling->fresh()->auth->accessToken )->toBe( 'old-access' );
+
+	$this->fake->assertNothingPosted();
+} );
+
 it( 'fails the target when its account needs reconnecting', function (): void {
 	$target = publishingTarget();
 	forceStatus( $target->account, AccountStatus::ReconnectRequired, [ 'status_message' => 'Sign in again.' ] );
@@ -649,6 +695,73 @@ it( 'does nothing for a target that is no longer pending', function ( TargetStat
 	'failed'     => TargetStatus::Failed,
 	'skipped'    => TargetStatus::Skipped,
 ] );
+
+it( 'resumes from the delivery state it finds after the claim', function (): void {
+	$target = publishingTarget( [ 'One', 'Two' ] );
+	$fake   = $this->fake;
+
+	$racingWorker = static function ( SocialPostTarget $target ) use ( $fake ): void {
+		$segment   = $target->segments()->firstOrFail();
+		$publisher = SocialMedia::publisher();
+
+		$publisher->startSegment( $segment );
+		$publisher->segmentPublished(
+			$segment,
+			$fake->client( $target->account )->publish( new ArtisanPackUI\SocialMedia\Networks\Data\PublishRequest( $segment->idempotency_key, $segment->body ) ),
+		);
+	};
+
+	app()->instance( ArtisanPackUI\SocialMedia\Networks\Capabilities\ContentValidator::class, new class( app( ArtisanPackUI\SocialMedia\Networks\NetworkRegistry::class ), $racingWorker ) extends ArtisanPackUI\SocialMedia\Networks\Capabilities\ContentValidator {
+		public function __construct( ArtisanPackUI\SocialMedia\Networks\NetworkRegistry $networks, private Closure $racingWorker )
+		{
+			parent::__construct( $networks );
+		}
+
+		public function validateTarget( SocialPostTarget $target ): array
+		{
+			( $this->racingWorker )( $target );
+
+			return parent::validateTarget( $target );
+		}
+	} );
+
+	$target = runTarget( $target );
+
+	expect( $target->status )->toBe( TargetStatus::Published );
+
+	$this->fake->assertPosted( 'One', 1 );
+	$this->fake->assertNotDoublePosted();
+	expect( $this->fake->posts()[1]->replyTo->parent->id )->toBe( 'fake-1' );
+} );
+
+it( 'fails instead of retrying when the queue is sync and can\'t delay a retry', function ( FakeFailure $failure, TargetErrorKind $kind ): void {
+	config( [ 'queue.default' => 'sync' ] );
+
+	$target = publishingTarget();
+	$this->fake->failSegment( 0, $failure, times: null );
+
+	expect( runTarget( $target ) )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( $kind )
+		->attempts->toBe( 1 );
+
+	Bus::assertNotDispatched( PublishToTarget::class );
+	expect( $this->fake->calls( FakeSocialNetwork::PUBLISH ) )->toHaveCount( 1 );
+} )->with( [
+	'retryable rejection' => fn (): array => [ FakeFailure::rejected( 'Busy.', retryable: true ), TargetErrorKind::Rejected ],
+	'rate limit'          => fn (): array => [ FakeFailure::rateLimited( retryAfter: 30 ), TargetErrorKind::RateLimited ],
+] );
+
+it( 'uses the package queue connection to decide whether a retry can wait', function (): void {
+	config( [ 'queue.default' => 'sync', 'social-media.queue.connection' => 'database' ] );
+
+	$target = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::rejected( 'Busy.', retryable: true ) );
+
+	expect( runTarget( $target )->status )->toBe( TargetStatus::Pending );
+
+	Bus::assertDispatched( PublishToTarget::class );
+} );
 
 it( 'does nothing when the post isn\'t publishing', function (): void {
 	$target = postWithTarget( PostStatus::Canceled )->targets()->firstOrFail();

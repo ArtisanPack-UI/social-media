@@ -134,7 +134,7 @@ class TargetSender
 			return;
 		}
 
-		$this->sendSegments( $target, $account, $driver, $client, $segments );
+		$this->sendSegments( $target, $account, $driver, $client, $target->segments()->get() );
 	}
 
 	/**
@@ -178,15 +178,14 @@ class TargetSender
 				continue;
 			}
 
+			$resend  = SegmentStatus::Publishing === $segment->status;
 			$blocked = $this->blocked( $account );
 
 			if ( null !== $blocked ) {
-				$this->publisher->failTarget( $target, $blocked[0], $blocked[1], $segment );
+				$this->fail( $target, $segment, $blocked[0], $blocked[1], $resend );
 
 				return;
 			}
-
-			$resend = SegmentStatus::Publishing === $segment->status;
 
 			if ( $resend ) {
 				if ( ! $this->covered( $client, $segment ) ) {
@@ -215,12 +214,12 @@ class TargetSender
 					} catch ( AuthenticationException $refreshFailure ) {
 						$exception = $refreshFailure;
 					} catch ( RateLimitedException $refreshFailure ) {
-						$this->waitOrFail( $target, $segment, $refreshFailure );
+						$this->waitOrFail( $target, $segment, $refreshFailure, $resend );
 
 						return;
 					} catch ( RejectedException $refreshFailure ) {
 						if ( $refreshFailure->retryable ) {
-							$this->retryOrFail( $target, $segment, TargetErrorKind::Rejected, $refreshFailure->getMessage(), true );
+							$this->retryOrFail( $target, $segment, TargetErrorKind::Rejected, $refreshFailure->getMessage(), true, $resend );
 
 							return;
 						}
@@ -228,21 +227,21 @@ class TargetSender
 				}
 
 				$this->credentials->markReconnectRequired( $account, $exception->getMessage() );
-				$this->publisher->failTarget( $target, TargetErrorKind::Authentication, $exception->getMessage(), $segment );
+				$this->fail( $target, $segment, TargetErrorKind::Authentication, $exception->getMessage(), $resend );
 
 				return;
 			} catch ( RateLimitedException $exception ) {
 				$this->rejected( $segment, $resend );
-				$this->waitOrFail( $target, $segment, $exception );
+				$this->waitOrFail( $target, $segment, $exception, $resend );
 
 				return;
 			} catch ( RejectedException $exception ) {
 				$this->rejected( $segment, $resend );
-				$this->retryOrFail( $target, $segment, TargetErrorKind::Rejected, $exception->getMessage(), $exception->retryable );
+				$this->retryOrFail( $target, $segment, TargetErrorKind::Rejected, $exception->getMessage(), $exception->retryable, $resend );
 
 				return;
 			} catch ( AmbiguousException ) {
-				$this->retryOrFail( $target, $segment, TargetErrorKind::Ambiguous, static::mayHavePostedMessage(), $this->covered( $client, $segment ) );
+				$this->retryOrFail( $target, $segment, TargetErrorKind::Ambiguous, static::mayHavePostedMessage(), $this->covered( $client, $segment ), true );
 
 				return;
 			}
@@ -477,13 +476,14 @@ class TargetSender
 	 * @param  TargetErrorKind    $kind       Why it failed.
 	 * @param  string             $message    The message, ready to display.
 	 * @param  bool               $retryable  Whether the same send may succeed later.
+	 * @param  bool               $resend     Whether the segment's earlier send may have landed.
 	 *
 	 * @return void
 	 */
-	protected function retryOrFail( SocialPostTarget $target, SocialPostSegment $segment, TargetErrorKind $kind, string $message, bool $retryable ): void
+	protected function retryOrFail( SocialPostTarget $target, SocialPostSegment $segment, TargetErrorKind $kind, string $message, bool $retryable, bool $resend ): void
 	{
-		if ( ! $retryable || $target->attempts >= $this->publisher->settings()->maxAttempts() ) {
-			$this->publisher->failTarget( $target, $kind, $message, $segment );
+		if ( ! $retryable || ! $this->canDefer() || $target->attempts >= $this->publisher->settings()->maxAttempts() ) {
+			$this->fail( $target, $segment, $kind, $message, $resend );
 
 			return;
 		}
@@ -504,20 +504,66 @@ class TargetSender
 	 * @param  SocialPostTarget      $target     The claimed target.
 	 * @param  SocialPostSegment     $segment    The segment being sent.
 	 * @param  RateLimitedException  $exception  The rate limit.
+	 * @param  bool                  $resend     Whether the segment's earlier send may have landed.
 	 *
 	 * @return void
 	 */
-	protected function waitOrFail( SocialPostTarget $target, SocialPostSegment $segment, RateLimitedException $exception ): void
+	protected function waitOrFail( SocialPostTarget $target, SocialPostSegment $segment, RateLimitedException $exception, bool $resend ): void
 	{
 		$latest = CarbonImmutable::now( 'UTC' )->addMinutes( $this->publisher->settings()->maxRateLimitWaitMinutes() );
 
-		if ( $exception->retryAt->greaterThan( $latest ) ) {
-			$this->publisher->failTarget( $target, TargetErrorKind::RateLimited, $exception->getMessage(), $segment );
+		if ( ! $this->canDefer() || $exception->retryAt->greaterThan( $latest ) ) {
+			$this->fail( $target, $segment, TargetErrorKind::RateLimited, $exception->getMessage(), $resend );
 
 			return;
 		}
 
 		$this->requeue( $target, $exception->retryAt, false );
+	}
+
+	/**
+	 * Fails the target, keeping the "may have posted" warning when the segment's earlier send may have landed.
+	 *
+	 * A refused re-send proves only that the re-send didn't happen. When the
+	 * segment was still `publishing` from an ambiguous attempt, the failure is
+	 * reported as `ambiguous`, with the warning ahead of the reason.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget   $target   The claimed target.
+	 * @param  SocialPostSegment  $segment  The segment being sent.
+	 * @param  TargetErrorKind    $kind     Why it failed.
+	 * @param  string             $message  The message, ready to display.
+	 * @param  bool               $resend   Whether the segment's earlier send may have landed.
+	 *
+	 * @return void
+	 */
+	protected function fail( SocialPostTarget $target, SocialPostSegment $segment, TargetErrorKind $kind, string $message, bool $resend ): void
+	{
+		if ( $resend && TargetErrorKind::Ambiguous !== $kind ) {
+			$kind    = TargetErrorKind::Ambiguous;
+			$message = static::mayHavePostedMessage() . ' ' . $message;
+		}
+
+		$this->publisher->failTarget( $target, $kind, $message, $segment );
+	}
+
+	/**
+	 * Checks whether the package's queue can delay a retry.
+	 *
+	 * The `sync` driver runs a delayed job at once, inside the failing one, so
+	 * a backoff or rate-limit wait would never happen. On it, a failure that
+	 * would otherwise be retried fails the target instead.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return bool Whether retries can be deferred.
+	 */
+	protected function canDefer(): bool
+	{
+		$connection = config( 'social-media.queue.connection' ) ?? config( 'queue.default' );
+
+		return 'sync' !== config( 'queue.connections.' . $connection . '.driver' );
 	}
 
 	/**

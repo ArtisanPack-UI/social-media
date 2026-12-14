@@ -15,9 +15,11 @@ namespace ArtisanPackUI\SocialMedia\Accounts;
 
 use ArtisanPackUI\SocialMedia\Enums\AccountStatus;
 use ArtisanPackUI\SocialMedia\Models\SocialAccount;
+use ArtisanPackUI\SocialMedia\Networks\Contracts\AuthPayload;
 use ArtisanPackUI\SocialMedia\Networks\Contracts\NetworkClient;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\AuthenticationException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RejectedException;
+use RuntimeException;
 
 /**
  * Refreshes an account's stored credentials and flags accounts that need reconnecting.
@@ -46,6 +48,7 @@ class AccountCredentials
 	 * @param  NetworkClient  $client   A client bound to the account.
 	 *
 	 * @throws AuthenticationException|RejectedException When the network refuses the refresh.
+	 * @throws RuntimeException                          When an account's save is refused. Nothing is stored.
 	 *
 	 * @return SocialAccount The account, with its new credentials.
 	 */
@@ -55,17 +58,20 @@ class AccountCredentials
 		$key     = $account->getAttribute( 'credential_key' );
 
 		$account->getConnection()->transaction( function () use ( $account, $payload, $key ): void {
-			$account->forceFill( [ 'auth' => $payload ] )->save();
+			$this->store( $account, $payload );
 
 			if ( null === $key ) {
 				return;
 			}
 
-			SocialAccount::query()
+			$siblings = SocialAccount::query()
 				->where( 'credential_key', $key )
 				->whereKeyNot( $account->getKey() )
-				->get()
-				->each( static fn ( SocialAccount $sibling ): bool => $sibling->forceFill( [ 'auth' => $payload ] )->save() );
+				->get();
+
+			foreach ( $siblings as $sibling ) {
+				$this->store( $sibling, $payload );
+			}
 		} );
 
 		return $account;
@@ -94,5 +100,24 @@ class AccountCredentials
 		$account->refresh();
 
 		return 1 === $updated;
+	}
+
+	/**
+	 * Saves new credentials on one account.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialAccount  $account  The account.
+	 * @param  AuthPayload    $payload  The credentials.
+	 *
+	 * @throws RuntimeException When a model listener refuses the save.
+	 *
+	 * @return void
+	 */
+	protected function store( SocialAccount $account, AuthPayload $payload ): void
+	{
+		if ( false === $account->forceFill( [ 'auth' => $payload ] )->save() ) {
+			throw new RuntimeException( sprintf( 'Saving the refreshed credentials of social account [%s] was refused.', $account->getKey() ) );
+		}
 	}
 }

@@ -34,7 +34,9 @@ return [
 	|--------------------------------------------------------------------------
 	|
 	| Every job the package dispatches runs on this connection and queue.
-	| Leave either value null to use the application's default.
+	| Leave either value null to use the application's default. A `sync`
+	| connection can't delay a job, so on it a send that would be retried
+	| after a backoff or a rate limit fails instead.
 	|
 	*/
 
