@@ -1,0 +1,115 @@
+<?php
+
+/**
+ * BlueskyDriver.
+ *
+ * @package    ArtisanPack_UI
+ * @subpackage SocialMedia
+ *
+ * @since      1.0.0
+ */
+
+declare( strict_types=1 );
+
+namespace ArtisanPackUI\SocialMedia\Networks\Bluesky;
+
+use ArtisanPackUI\SocialMedia\Models\SocialAccount;
+use ArtisanPackUI\SocialMedia\Networks\Contracts\NetworkClient;
+use ArtisanPackUI\SocialMedia\Networks\Contracts\NetworkDriver;
+use ArtisanPackUI\SocialMedia\Networks\Network;
+use ArtisanPackUI\SocialMedia\Networks\NetworkCapabilities;
+
+/**
+ * The Bluesky network driver.
+ *
+ * @package    ArtisanPack_UI
+ * @subpackage SocialMedia
+ *
+ * @since      1.0.0
+ */
+class BlueskyDriver implements NetworkDriver
+{
+	/**
+	 * Creates the driver.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  BlueskyApi               $api        The API.
+	 * @param  BlueskyAuth              $auth       The session helpers.
+	 * @param  BlueskyIdentityResolver  $resolver   Resolves handles and DIDs.
+	 * @param  BlueskyMediaUploader     $uploader   The image uploader.
+	 * @param  BlueskyLinkCards         $linkCards  The link-card builder.
+	 */
+	public function __construct(
+		protected BlueskyApi $api,
+		protected BlueskyAuth $auth,
+		protected BlueskyIdentityResolver $resolver,
+		protected BlueskyMediaUploader $uploader,
+		protected BlueskyLinkCards $linkCards,
+	) {
+	}
+
+	/**
+	 * Gets the network key.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return string `bluesky`.
+	 */
+	public function key(): string
+	{
+		return Network::BLUESKY;
+	}
+
+	/**
+	 * Gets the network's display name.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return string The label.
+	 */
+	public function label(): string
+	{
+		return 'Bluesky';
+	}
+
+	/**
+	 * Builds a client for an account.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialAccount  $account  The account.
+	 *
+	 * @return NetworkClient The client.
+	 */
+	public function client( SocialAccount $account ): NetworkClient
+	{
+		return new BlueskyClient( $account, $this->api, $this->auth, $this->resolver, $this->uploader, $this->linkCards, new BlueskyRichText() );
+	}
+
+	/**
+	 * Gets Bluesky's capabilities, the same for every account.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialAccount|null  $account  Unused.
+	 *
+	 * @return NetworkCapabilities The capabilities.
+	 */
+	public function capabilities( ?SocialAccount $account = null ): NetworkCapabilities
+	{
+		return BlueskyCapabilities::make();
+	}
+
+	/**
+	 * Gets the auth payload class.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return class-string<BlueskyAuthPayload> The class.
+	 */
+	public function authPayloadClass(): string
+	{
+		return BlueskyAuthPayload::class;
+	}
+}
