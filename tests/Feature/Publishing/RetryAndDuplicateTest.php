@@ -120,7 +120,7 @@ it( 'duplicates a post as a new draft with new idempotency keys', function (): v
 	$account = SocialAccount::factory()->disconnected()->create();
 	$source->addTarget( $account, 'Short one', 'https://example.com', [ 'title' => 'Example' ] );
 	$media = [ [ 'kind' => 'image', 'media_id' => '42', 'alt_text' => 'A red bicycle' ] ];
-	$source->targets()->first()->setSegments( [ 'One', [ 'body' => 'Two', 'media' => $media ], 'Three', 'Four' ] );
+	$source->targets()->orderBy( 'id' )->first()->setSegments( [ 'One', [ 'body' => 'Two', 'media' => $media ], 'Three', 'Four' ] );
 
 	$copy = app( SocialPublisher::class )->duplicate( $source );
 

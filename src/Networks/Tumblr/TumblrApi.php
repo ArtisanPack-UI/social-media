@@ -18,6 +18,7 @@ use ArtisanPackUI\SocialMedia\Networks\Exceptions\AuthenticationException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\NetworkException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RateLimitedException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RejectedException;
+use ArtisanPackUI\SocialMedia\Networks\Http\RequestNotSentException;
 use ArtisanPackUI\SocialMedia\Networks\Http\SafeHttp;
 use ArtisanPackUI\SocialMedia\Networks\Http\UnsafeRequestException;
 use ArtisanPackUI\SocialMedia\Networks\Network;
@@ -269,7 +270,8 @@ class TumblrApi
 	/**
 	 * Checks whether a connection failure happened before the request left.
 	 *
-	 * Laravel wraps the Guzzle exception. Guzzle 7 puts curl's error number in
+	 * SafeHttp raises RequestNotSentException when its deadline runs out
+	 * before dispatch. Otherwise Laravel wraps the Guzzle exception. Guzzle 7 puts curl's error number in
 	 * its handler context; Guzzle 8 has none, so the `cURL error N:` prefix of
 	 * the message is read instead. A connect timeout shares curl's timeout
 	 * number with a read timeout, so it's told apart by Guzzle 8's
@@ -284,6 +286,10 @@ class TumblrApi
 	 */
 	protected static function neverSent( ConnectionException $exception ): bool
 	{
+		if ( $exception instanceof RequestNotSentException ) {
+			return true;
+		}
+
 		$previous = $exception->getPrevious();
 
 		if ( ! $previous instanceof TransferException ) {

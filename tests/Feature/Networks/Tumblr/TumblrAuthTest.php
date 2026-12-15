@@ -143,7 +143,7 @@ describe( 'exchangeCode', function (): void {
 			->and( $auth->userName )->toBe( 'jacob' )
 			->and( $auth->scope )->toBe( 'basic write offline_access' )
 			->and( $auth->grantId )->toBe( 't:main' )
-			->and( $auth->credentialKey() )->toBe( 'tumblr:t:main' )
+			->and( $auth->credentialKey() )->toBe( 'tumblr:consumer-key:t:main' )
 			->and( $auth->expiresAt()?->toIso8601String() )->toBe( '2026-12-15T12:42:00+00:00' );
 
 		Http::assertSent( fn ( Request $request ): bool => 'https://api.tumblr.com/v2/oauth2/token' === $request->url()
@@ -196,8 +196,8 @@ describe( 'exchangeCode', function (): void {
 		$first  = ( $this->auth )()->exchangeCode( $this->credentials, 'code-1', 'https://host.example/callback' )->blogs[0]->auth;
 		$second = ( $this->auth )()->exchangeCode( $this->credentials, 'code-2', 'https://host.example/callback' )->blogs[0]->auth;
 
-		expect( $first->credentialKey() )->toBe( 'tumblr:t:first' )
-			->and( $second->credentialKey() )->toBe( 'tumblr:t:second' );
+		expect( $first->credentialKey() )->toBe( 'tumblr:consumer-key:t:first' )
+			->and( $second->credentialKey() )->toBe( 'tumblr:consumer-key:t:second' );
 	} );
 
 	it( 'falls back to a name-based key for a login with no blogs', function (): void {
@@ -236,6 +236,21 @@ describe( 'exchangeCode', function (): void {
 		$grant = ( $this->auth )()->exchangeCode( $this->credentials, 'code-1', 'https://host.example/callback' );
 
 		expect( $grant->blogs[0]->auth->expiresAt()?->toIso8601String() )->toBe( '2026-12-15T12:42:00+00:00' );
+	} );
+
+	it( 'counts expires_in from the token request, not from after the profile lookup', function (): void {
+		Http::fake( [
+			'api.tumblr.com/v2/oauth2/token' => Http::response( tumblrToken( [ 'expires_in' => 600 ] ) ),
+			'api.tumblr.com/v2/user/info'    => function () {
+				CarbonImmutable::setTestNow( CarbonImmutable::now()->addSeconds( 20 ) );
+
+				return Http::response( tumblrUserInfo() );
+			},
+		] );
+
+		$grant = ( $this->auth )()->exchangeCode( $this->credentials, 'code-1', 'https://host.example/callback' );
+
+		expect( $grant->blogs[0]->auth->expiresAt()?->toIso8601String() )->toBe( '2026-12-15T12:10:00+00:00' );
 	} );
 
 	it( 'stores a variable expires_in as it comes', function (): void {
@@ -293,7 +308,7 @@ describe( 'refresh', function (): void {
 			->and( $fresh->refreshToken )->toBe( 'refresh-2' )
 			->and( $fresh->userName )->toBe( 'jacob' )
 			->and( $fresh->clientId )->toBe( 'consumer-key' )
-			->and( $fresh->credentialKey() )->toBe( 'tumblr:t:main' )
+			->and( $fresh->credentialKey() )->toBe( 'tumblr:consumer-key:t:main' )
 			->and( $fresh->expiresAt()?->toIso8601String() )->toBe( '2026-12-15T12:30:00+00:00' );
 
 		Http::assertSent( fn ( Request $request ): bool => [
@@ -354,6 +369,7 @@ describe( 'payload', function (): void {
 			->and( $damaged->isUsable() )->toBeFalse()
 			->and( $damaged->isRefreshable() )->toBeFalse()
 			->and( $damaged->tokenType )->toBe( 'bearer' )
-			->and( TumblrAuthPayload::fromArray( [ 'user_name' => 'jacob' ] )->credentialKey() )->toBe( 'tumblr:name:jacob' );
+			->and( TumblrAuthPayload::fromArray( [ 'user_name' => 'jacob' ] )->credentialKey() )->toBe( 'tumblr::name:jacob' )
+			->and( ( new TumblrAuthPayload( 'other-app', 's', 'a', 'r', null, '', 'jacob', grantId: 't:main' ) )->credentialKey() )->toBe( 'tumblr:other-app:t:main' );
 	} );
 } );

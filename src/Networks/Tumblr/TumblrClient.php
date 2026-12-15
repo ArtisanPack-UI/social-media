@@ -341,7 +341,7 @@ class TumblrClient implements NetworkClient
 	 * @param  TumblrAuthPayload     $auth   The credentials.
 	 * @param  array<string, mixed>  $query  The query: `offset` and `limit`, or `id`.
 	 *
-	 * @throws RejectedException When Tumblr refuses the read.
+	 * @throws RejectedException When Tumblr refuses the read, or the response has no `posts` list (retryable).
 	 *
 	 * @return list<array<array-key, mixed>> The posts.
 	 */
@@ -357,7 +357,11 @@ class TumblrClient implements NetworkClient
 
 		$posts = $this->api->envelope( $response, 'fetchPostMetrics' )['posts'] ?? null;
 
-		return is_array( $posts ) ? array_values( array_filter( $posts, 'is_array' ) ) : [];
+		if ( ! is_array( $posts ) || ! array_is_list( $posts ) ) {
+			throw new RejectedException( __( 'Tumblr sent a response that could not be read.' ), Network::TUMBLR, 'fetchPostMetrics', true, $response->status() );
+		}
+
+		return array_values( array_filter( $posts, 'is_array' ) );
 	}
 
 	/**

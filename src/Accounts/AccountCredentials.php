@@ -58,6 +58,13 @@ class AccountCredentials
 	 * sibling account would be spent. The gate is checked first: while it's
 	 * closed, the network isn't called and nothing is stored.
 	 *
+	 * The stored payload is read again first. When a sibling account has
+	 * already refreshed the shared grant, the account takes those credentials
+	 * and the network isn't called, since the in-memory refresh token may be
+	 * spent. It's read once more when the network refuses the refresh, in
+	 * case a sibling refreshed in the meantime. The caller builds a new client
+	 * from the returned account either way.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @param  SocialAccount  $account  The account.
@@ -73,8 +80,23 @@ class AccountCredentials
 	{
 		$this->gate->check()->ensureOpen();
 
-		$payload = $client->refreshAuth();
-		$key     = $account->getAttribute( 'credential_key' );
+		$known = $account->auth;
+
+		if ( $this->reloadIfChanged( $account, $known ) ) {
+			return $account;
+		}
+
+		try {
+			$payload = $client->refreshAuth();
+		} catch ( AuthenticationException $exception ) {
+			if ( $this->reloadIfChanged( $account, $known ) ) {
+				return $account;
+			}
+
+			throw $exception;
+		}
+
+		$key = $account->getAttribute( 'credential_key' );
 
 		$account->getConnection()->transaction( function () use ( $account, $payload, $key ): void {
 			$this->store( $account, $payload );
@@ -119,6 +141,34 @@ class AccountCredentials
 		$account->refresh();
 
 		return 1 === $updated;
+	}
+
+	/**
+	 * Reloads an account when its stored credentials no longer match the ones the caller held.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialAccount     $account  The account.
+	 * @param  AuthPayload|null  $known    The credentials the caller held.
+	 *
+	 * @return bool Whether the stored credentials differ, in which case the account now holds them.
+	 */
+	protected function reloadIfChanged( SocialAccount $account, ?AuthPayload $known ): bool
+	{
+		$stored = $account->newQuery()->whereKey( $account->getKey() )->first();
+
+		if ( null === $stored || ! $stored->auth instanceof AuthPayload ) {
+			return false;
+		}
+
+		if ( null !== $known && $stored->auth->toArray() === $known->toArray() ) {
+			return false;
+		}
+
+		// Synced in a second step: syncing inside setRawAttributes() would merge the stale cached payload back in.
+		$account->setRawAttributes( $stored->getAttributes() )->syncOriginal();
+
+		return true;
 	}
 
 	/**

@@ -125,11 +125,13 @@ final readonly class TumblrAuthPayload implements AuthPayload
 	/**
 	 * Gets the credential grant's key, shared by every blog from the login.
 	 *
-	 * The key is `tumblr:{primary blog UUID}`. The user name isn't used: it
-	 * follows the primary blog's name, which can be renamed and then claimed
-	 * by someone else, and two logins sharing a key would overwrite each
-	 * other's tokens on refresh. A payload without a grant id (a login with
-	 * no blogs) falls back to `tumblr:name:{user name}`.
+	 * The key is `tumblr:{client id}:{primary blog UUID}`. The user name
+	 * isn't used: it follows the primary blog's name, which can be renamed and
+	 * then claimed by someone else, and two logins sharing a key would
+	 * overwrite each other's tokens on refresh. The client id is included so
+	 * that a blog reconnected through a new app doesn't share its key with
+	 * siblings still on the old app's grant. A payload without a grant id (a
+	 * login with no blogs) falls back to `tumblr:{client id}:name:{user name}`.
 	 *
 	 * @since 1.0.0
 	 *
@@ -137,7 +139,9 @@ final readonly class TumblrAuthPayload implements AuthPayload
 	 */
 	public function credentialKey(): string
 	{
-		return '' === $this->grantId ? 'tumblr:name:' . $this->userName : 'tumblr:' . $this->grantId;
+		$login = '' === $this->grantId ? 'name:' . $this->userName : $this->grantId;
+
+		return 'tumblr:' . $this->clientId . ':' . $login;
 	}
 
 	/**

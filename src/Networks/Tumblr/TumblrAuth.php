@@ -108,6 +108,7 @@ class TumblrAuth
 	 */
 	public function exchangeCode( TumblrAppCredentials $app, string $code, string $redirectUri ): TumblrGrant
 	{
+		$issuedAt = CarbonImmutable::now( 'UTC' );
 		$response = $this->api->send( 'POST', '/v2/oauth2/token', 'exchangeCode', [
 			'form_params' => [
 				'grant_type'    => 'authorization_code',
@@ -129,7 +130,7 @@ class TumblrAuth
 		}
 
 		$blogs   = TumblrBlog::allFromUser( $user );
-		$payload = $this->payload( $app, $token, $access, $refresh, $userName, [] === $blogs ? '' : $blogs[0]->uuid );
+		$payload = $this->payload( $app, $token, $issuedAt, $access, $refresh, $userName, [] === $blogs ? '' : $blogs[0]->uuid );
 
 		return new TumblrGrant( $userName, array_map(
 			static fn ( TumblrBlog $blog ): ConnectedAccount => new ConnectedAccount(
@@ -169,6 +170,7 @@ class TumblrAuth
 			throw new AuthenticationException( __( 'The Tumblr account has no refresh token. Reconnect it.' ), Network::TUMBLR, 'refreshAuth', null );
 		}
 
+		$issuedAt = CarbonImmutable::now( 'UTC' );
 		$response = $this->api->send( 'POST', '/v2/oauth2/token', 'refreshAuth', [
 			'form_params' => [
 				'grant_type'    => 'refresh_token',
@@ -182,7 +184,7 @@ class TumblrAuth
 		$access  = $this->tokenString( $token, 'access_token', 'refreshAuth' );
 		$refresh = is_string( $token['refresh_token'] ?? null ) && '' !== $token['refresh_token'] ? $token['refresh_token'] : $auth->refreshToken;
 
-		return $this->payload( $app, $token, $access, $refresh, $auth->userName, $auth->grantId, $auth->scope );
+		return $this->payload( $app, $token, $issuedAt, $access, $refresh, $auth->userName, $auth->grantId, $auth->scope );
 	}
 
 	/**
@@ -216,6 +218,7 @@ class TumblrAuth
 	 *
 	 * @param  TumblrAppCredentials     $app            The app.
 	 * @param  array<array-key, mixed>  $token          The decoded token response.
+	 * @param  CarbonImmutable          $issuedAt       When the token was requested, which `expires_in` counts from.
 	 * @param  string                   $access         The access token.
 	 * @param  string                   $refresh        The refresh token.
 	 * @param  string                   $userName       The user's name.
@@ -224,7 +227,7 @@ class TumblrAuth
 	 *
 	 * @return TumblrAuthPayload The payload.
 	 */
-	protected function payload( TumblrAppCredentials $app, array $token, string $access, string $refresh, string $userName, string $grantId, string $fallbackScope = '' ): TumblrAuthPayload
+	protected function payload( TumblrAppCredentials $app, array $token, CarbonImmutable $issuedAt, string $access, string $refresh, string $userName, string $grantId, string $fallbackScope = '' ): TumblrAuthPayload
 	{
 		$expiresIn = is_int( $token['expires_in'] ?? null ) && $token['expires_in'] > 0 ? $token['expires_in'] : self::DEFAULT_EXPIRES_IN;
 
@@ -233,7 +236,7 @@ class TumblrAuth
 			clientSecret: $app->clientSecret,
 			accessToken: $access,
 			refreshToken: $refresh,
-			expiresAt: CarbonImmutable::now( 'UTC' )->addSeconds( $expiresIn )->getTimestamp(),
+			expiresAt: $issuedAt->addSeconds( $expiresIn )->getTimestamp(),
 			scope: is_string( $token['scope'] ?? null ) && '' !== $token['scope'] ? $token['scope'] : ( '' === $fallbackScope ? implode( ' ', self::DEFAULT_SCOPES ) : $fallbackScope ),
 			userName: $userName,
 			tokenType: is_string( $token['token_type'] ?? null ) && '' !== $token['token_type'] ? $token['token_type'] : 'bearer',

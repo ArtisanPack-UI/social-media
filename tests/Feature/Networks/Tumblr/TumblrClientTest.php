@@ -15,6 +15,8 @@ use ArtisanPackUI\SocialMedia\Networks\Exceptions\NetworkException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RateLimitedException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RejectedException;
 use ArtisanPackUI\SocialMedia\Networks\Http\HostResolver;
+use ArtisanPackUI\SocialMedia\Networks\Http\RequestNotSentException;
+use ArtisanPackUI\SocialMedia\Networks\Http\SafeHttp;
 use ArtisanPackUI\SocialMedia\Networks\Network;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
 use ArtisanPackUI\SocialMedia\Networks\Tumblr\TumblrApi;
@@ -23,7 +25,9 @@ use ArtisanPackUI\SocialMedia\Networks\Tumblr\TumblrClient;
 use ArtisanPackUI\SocialMedia\Networks\Tumblr\TumblrDriver;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\Request;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Tests\Fixtures\StaticHostResolver;
 
@@ -127,7 +131,7 @@ describe( 'driver', function (): void {
 
 		expect( $fresh->auth )->toBeInstanceOf( TumblrAuthPayload::class )
 			->and( $fresh->auth->refreshToken )->toBe( 'refresh-1' )
-			->and( $fresh->auth->credentialKey() )->toBe( 'tumblr:t:main' )
+			->and( $fresh->auth->credentialKey() )->toBe( 'tumblr:consumer-key:t:main' )
 			->and( $fresh->auth->expiresAt()?->getTimestamp() )->toBe( 1765802520 )
 			->and( $fresh->getRawOriginal( 'auth' ) )->not->toContain( 'refresh-1' );
 	} );
@@ -259,6 +263,20 @@ describe( 'error mapping', function (): void {
 		'tls handshake'             => fn () => Http::failedConnection( 'cURL error 35: OpenSSL SSL_connect: SSL_ERROR_SYSCALL' ),
 		'connect timeout'           => fn () => Http::failedConnection( 'cURL error 28: Connection timed out after 5001 milliseconds' ),
 	] );
+
+	it( 'retries a post whose deadline ran out before it was sent', function (): void {
+		$this->app->instance( SafeHttp::class, new class( app( HttpFactory::class ), app( HostResolver::class ) ) extends SafeHttp {
+			public function send( string $method, string $url, array $options = [] ): Response
+			{
+				throw new RequestNotSentException( 'The request to api.tumblr.com timed out before it was sent.' );
+			}
+		} );
+
+		$exception = ( $this->failure )( fn () => ( $this->client )()->publish( new PublishRequest( 'key-1', 'Hi' ) ) );
+
+		expect( $exception )->toBeInstanceOf( RejectedException::class )
+			->and( $exception->retryable )->toBeTrue();
+	} );
 
 	it( 'treats a lost connection after sending a post as ambiguous', function ( Closure $fake ): void {
 		Http::fake( [ 'api.tumblr.com/*' => $fake ] );
@@ -480,6 +498,15 @@ describe( 'metrics', function (): void {
 		Http::assertSentCount( TumblrClient::METRICS_MAX_PAGES + 1 );
 	} );
 
+	it( 'refuses a posts response it cannot read as retryable, rather than reporting the posts deleted', function (): void {
+		Http::fake( [ 'api.tumblr.com/*' => Http::response( [ 'meta' => [ 'status' => 200 ], 'response' => [] ] ) ] );
+
+		$exception = ( $this->failure )( fn () => ( $this->client )()->fetchPostMetrics( [ new PostReference( '1' ) ] ) );
+
+		expect( $exception )->toBeInstanceOf( RejectedException::class )
+			->and( $exception->retryable )->toBeTrue();
+	} );
+
 	it( 'makes no call for an empty metrics request', function (): void {
 		expect( ( $this->client )()->fetchPostMetrics( [] ) )->toBe( [] );
 
@@ -521,7 +548,7 @@ describe( 'auth', function (): void {
 			->and( $fresh->accessToken )->toBe( 'access-2' )
 			->and( $fresh->refreshToken )->toBe( 'refresh-2' )
 			->and( $fresh->grantId )->toBe( 't:main' )
-			->and( $fresh->credentialKey() )->toBe( 'tumblr:t:main' );
+			->and( $fresh->credentialKey() )->toBe( 'tumblr:consumer-key:t:main' );
 
 		Http::assertSent( fn ( Request $request ): bool => 'consumer-key' === $request->data()['client_id'] && 'consumer-secret' === $request->data()['client_secret'] );
 	} );
