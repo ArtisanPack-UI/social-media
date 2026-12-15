@@ -96,6 +96,35 @@ return [
 
 	/*
 	|--------------------------------------------------------------------------
+	| Outbound HTTP
+	|--------------------------------------------------------------------------
+	|
+	| Requests to hosts an admin types in, such as a Mastodon instance or a
+	| link-card page, go through SafeHttp. It only uses https, refuses hosts
+	| on private, loopback, link-local and other reserved addresses (checked
+	| after DNS), and checks every redirect the same way.
+	|
+	| allow_private_hosts: also allow http and non-public hosts, for a local
+	|                      Mastodon or PDS in development. Never turn this on
+	|                      in production.
+	| connect_timeout:     seconds to wait for a connection.
+	| timeout:             seconds the whole request may take.
+	| max_redirects:       redirects a GET may follow. Other methods never
+	|                      follow them.
+	| max_response_bytes:  the largest response body accepted.
+	|
+	*/
+
+	'http' => [
+		'allow_private_hosts' => (bool) env( 'SOCIAL_HTTP_ALLOW_PRIVATE_HOSTS', false ),
+		'connect_timeout'     => 5,
+		'timeout'             => 20,
+		'max_redirects'       => 3,
+		'max_response_bytes'  => 5242880,
+	],
+
+	/*
+	|--------------------------------------------------------------------------
 	| Publishing
 	|--------------------------------------------------------------------------
 	|

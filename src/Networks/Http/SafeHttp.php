@@ -1,0 +1,547 @@
+<?php
+
+/**
+ * Outbound HTTP guard.
+ *
+ * @package    ArtisanPack_UI
+ * @subpackage SocialMedia
+ *
+ * @since      1.0.0
+ */
+
+declare( strict_types=1 );
+
+namespace ArtisanPackUI\SocialMedia\Networks\Http;
+
+use GuzzleHttp\ProxyOptions;
+use GuzzleHttp\Psr7\Exception\MalformedUriException;
+use GuzzleHttp\Psr7\Uri;
+use GuzzleHttp\Psr7\UriResolver;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Factory;
+use Illuminate\Http\Client\Response;
+use InvalidArgumentException;
+use Psr\Http\Message\ResponseInterface;
+use Throwable;
+
+/**
+ * Sends requests to hosts an admin typed in, without letting them reach the server's own network.
+ *
+ * Every Mastodon instance URL, Bluesky PDS or `did:web` host, and link-card
+ * fetch goes through here (0001). A URL must be https. Its host must resolve
+ * only to public addresses, and the request is pinned to the address that was
+ * checked, so DNS can't change its answer between the check and the connect.
+ * Redirects are followed by hand for GET and HEAD, each one checked the same
+ * way, at most `max_redirects` of them, and `Authorization` and `Cookie`
+ * headers are dropped when one leaves the original origin. Other methods get
+ * the redirect response back unfollowed. Bodies over `max_response_bytes` are
+ * cut off and refused.
+ *
+ * Refusals throw UnsafeRequestException. Timeouts and connection failures
+ * throw Laravel's ConnectionException, as any HTTP client call would. Error
+ * statuses are returned, not thrown.
+ *
+ * Setting `social-media.http.allow_private_hosts` turns the address checks
+ * off and allows plain http, for a local Mastodon or PDS in development. It's
+ * off by default and must stay off in production.
+ *
+ * Requests go through Laravel's HTTP client, so `Http::fake()` works in
+ * tests. Pinning needs the curl extension, which Guzzle uses when it's
+ * loaded; without it the addresses are still checked, but not pinned. Pinned
+ * requests bypass proxies, since a proxy would resolve the host itself.
+ *
+ * @package    ArtisanPack_UI
+ * @subpackage SocialMedia
+ *
+ * @since      1.0.0
+ */
+class SafeHttp
+{
+	/**
+	 * The request options send() accepts.
+	 *
+	 * The rest are Guzzle options SafeHttp sets itself, such as
+	 * `allow_redirects`, `verify` and `sink`, so callers can't loosen them.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var list<string>
+	 */
+	public const OPTIONS = [ 'headers', 'query', 'json', 'form_params', 'multipart', 'body', 'timeout', 'max_bytes' ];
+
+	/**
+	 * Response statuses that redirect.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var list<int>
+	 */
+	private const REDIRECT_STATUSES = [ 301, 302, 303, 307, 308 ];
+
+	/**
+	 * Headers dropped when a redirect leaves the original origin.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var list<string>
+	 */
+	private const CREDENTIAL_HEADERS = [ 'authorization', 'cookie', 'proxy-authorization' ];
+
+	/**
+	 * Creates the client.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  Factory       $http      Laravel's HTTP client factory.
+	 * @param  HostResolver  $resolver  Looks up host addresses.
+	 */
+	public function __construct(
+		protected Factory $http,
+		protected HostResolver $resolver,
+	) {
+	}
+
+	/**
+	 * Checks a URL without sending anything.
+	 *
+	 * Use it to validate a URL an admin enters, such as a Mastodon instance,
+	 * before storing it. The host is resolved, so the check needs DNS.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string  $url  The URL.
+	 *
+	 * @throws UnsafeRequestException When the URL isn't https, is malformed, doesn't resolve or reaches a non-public address.
+	 *
+	 * @return SafeUrl The normalized URL and the address to connect to.
+	 */
+	public function check( string $url ): SafeUrl
+	{
+		$url = trim( $url );
+
+		if ( '' === $url || 1 === preg_match( '/[\x00-\x20\x7F\\\\]/', $url ) ) {
+			throw UnsafeRequestException::invalidUrl( __( 'The URL is not valid.' ) );
+		}
+
+		try {
+			$uri = new Uri( $url );
+		} catch ( MalformedUriException ) {
+			throw UnsafeRequestException::invalidUrl( __( 'The URL is not valid.' ) );
+		}
+
+		$scheme = $uri->getScheme();
+		$host   = $uri->getHost();
+
+		if ( '' === $host ) {
+			throw UnsafeRequestException::invalidUrl( __( 'The URL must include a host name.' ) );
+		}
+
+		if ( 'https' !== $scheme && ! ( 'http' === $scheme && $this->allowsPrivateHosts() ) ) {
+			throw UnsafeRequestException::invalidUrl( __( 'The URL must start with https://.' ), $host );
+		}
+
+		if ( '' !== $uri->getUserInfo() ) {
+			throw UnsafeRequestException::invalidUrl( __( 'The URL must not include a user name or password.' ), $host );
+		}
+
+		$host = $this->normalizeHost( $host );
+		$port = $uri->getPort() ?? ( 'https' === $scheme ? 443 : 80 );
+		$uri  = $uri->withHost( str_contains( $host, ':' ) ? '[' . $host . ']' : $host );
+
+		return new SafeUrl( (string) $uri, $scheme, $host, $port, $this->vet( $host ) );
+	}
+
+	/**
+	 * Sends a GET request.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string                $url      The URL.
+	 * @param  array<string, mixed>  $query    Query parameters.
+	 * @param  array<string, mixed>  $headers  Request headers.
+	 *
+	 * @throws UnsafeRequestException When the URL, a redirect or the response is refused.
+	 * @throws ConnectionException    When the host can't be reached or the request times out.
+	 *
+	 * @return Response The response, with its body fully read.
+	 */
+	public function get( string $url, array $query = [], array $headers = [] ): Response
+	{
+		return $this->send( 'GET', $url, [ 'query' => $query, 'headers' => $headers ] );
+	}
+
+	/**
+	 * Sends a request.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string                $method   The HTTP method.
+	 * @param  string                $url      The URL.
+	 * @param  array<string, mixed>  $options  Any of OPTIONS: Guzzle's `headers`, `query`, `json`, `form_params`, `multipart` and `body`; `timeout` in seconds; and `max_bytes`, the largest body to accept, overriding the config.
+	 *
+	 * @throws InvalidArgumentException When an option isn't one of OPTIONS.
+	 * @throws UnsafeRequestException   When the URL, a redirect or the response is refused.
+	 * @throws ConnectionException      When the host can't be reached or the request times out.
+	 *
+	 * @return Response The response, with its body fully read.
+	 */
+	public function send( string $method, string $url, array $options = [] ): Response
+	{
+		$unknown = array_diff( array_keys( $options ), self::OPTIONS );
+
+		if ( [] !== $unknown ) {
+			throw new InvalidArgumentException( sprintf( 'SafeHttp does not accept the option(s): %s.', implode( ', ', $unknown ) ) );
+		}
+
+		$method   = strtoupper( $method );
+		$maxBytes = $this->positiveInteger( $options['max_bytes'] ?? null, $this->maxResponseBytes(), 1 );
+		$timeout  = is_numeric( $options['timeout'] ?? null ) && $options['timeout'] > 0 ? (float) $options['timeout'] : $this->timeout();
+		$follow   = in_array( $method, [ 'GET', 'HEAD' ], true );
+		$deadline = microtime( true ) + $timeout;
+		$target   = $this->check( $url );
+
+		unset( $options['max_bytes'], $options['timeout'] );
+
+		for ( $redirects = 0; ; $redirects++ ) {
+			$remaining = $deadline - microtime( true );
+
+			if ( $remaining <= 0 ) {
+				throw new ConnectionException( sprintf( 'The request to %s timed out while following redirects.', $target->host ) );
+			}
+
+			$response = $this->dispatch( $method, $target, $options, $remaining, 'HEAD' === $method ? null : $maxBytes );
+			$location = $response->header( 'Location' );
+
+			if ( ! $follow || '' === $location || ! in_array( $response->status(), self::REDIRECT_STATUSES, true ) ) {
+				return $response;
+			}
+
+			if ( $redirects >= $this->maxRedirects() ) {
+				throw UnsafeRequestException::tooManyRedirects( $target->host, $this->maxRedirects() );
+			}
+
+			$next = $this->check( $this->resolveLocation( $target, $location ) );
+
+			if ( $next->origin() !== $target->origin() ) {
+				$options['headers'] = $this->withoutCredentials( $options['headers'] ?? [] );
+			}
+
+			unset( $options['query'] );
+
+			$target = $next;
+		}
+	}
+
+	/**
+	 * Checks whether the local-development escape hatch is on.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return bool Whether http URLs and non-public addresses are allowed.
+	 */
+	public function allowsPrivateHosts(): bool
+	{
+		return true === filter_var( config( 'social-media.http.allow_private_hosts', false ), FILTER_VALIDATE_BOOLEAN );
+	}
+
+	/**
+	 * Gets the connect timeout.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return float Seconds.
+	 */
+	public function connectTimeout(): float
+	{
+		$value = config( 'social-media.http.connect_timeout' );
+
+		return is_numeric( $value ) && $value > 0 ? (float) $value : 5.0;
+	}
+
+	/**
+	 * Gets the whole-request timeout.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return float Seconds.
+	 */
+	public function timeout(): float
+	{
+		$value = config( 'social-media.http.timeout' );
+
+		return is_numeric( $value ) && $value > 0 ? (float) $value : 20.0;
+	}
+
+	/**
+	 * Gets the most redirects a GET or HEAD may follow.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return int The limit. Zero refuses every redirect.
+	 */
+	public function maxRedirects(): int
+	{
+		return $this->positiveInteger( config( 'social-media.http.max_redirects' ), 3, 0 );
+	}
+
+	/**
+	 * Gets the largest response body accepted.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return int Bytes.
+	 */
+	public function maxResponseBytes(): int
+	{
+		return $this->positiveInteger( config( 'social-media.http.max_response_bytes' ), 5242880, 1 );
+	}
+
+	/**
+	 * Normalizes a host to lowercase ASCII and refuses forms that resolve unexpectedly.
+	 *
+	 * Bare numbers and hex labels in the last position, like `2130706433` or
+	 * `127.1`, are refused: resolvers read them as IPv4 addresses.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string  $host  The host from the URL.
+	 *
+	 * @throws UnsafeRequestException When the host isn't a valid name or IP address.
+	 *
+	 * @return string The normalized host, without brackets or a trailing dot.
+	 */
+	protected function normalizeHost( string $host ): string
+	{
+		if ( str_starts_with( $host, '[' ) && str_ends_with( $host, ']' ) ) {
+			$address = substr( $host, 1, -1 );
+
+			if ( false === filter_var( $address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 ) ) {
+				throw UnsafeRequestException::invalidUrl( __( 'The URL is not valid.' ) );
+			}
+
+			return (string) inet_ntop( (string) inet_pton( $address ) );
+		}
+
+		$host = strtolower( rtrim( $host, '.' ) );
+
+		if ( false !== filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 ) ) {
+			return $host;
+		}
+
+		if ( 1 === preg_match( '/[^\x00-\x7F]/', $host ) ) {
+			$ascii = function_exists( 'idn_to_ascii' ) ? idn_to_ascii( $host, IDNA_NONTRANSITIONAL_TO_ASCII, INTL_IDNA_VARIANT_UTS46 ) : false;
+
+			if ( false === $ascii ) {
+				throw UnsafeRequestException::invalidUrl( __( 'The URL\'s host name is not valid.' ) );
+			}
+
+			$host = strtolower( $ascii );
+		}
+
+		$labels = explode( '.', $host );
+		$last   = end( $labels );
+
+		if (
+			1 !== preg_match( '/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/', $host )
+			|| 1 === preg_match( '/^(?:\d+|0x[0-9a-f]*)$/', $last )
+		) {
+			throw UnsafeRequestException::invalidUrl( __( 'The URL\'s host name is not valid.' ), $host );
+		}
+
+		return $host;
+	}
+
+	/**
+	 * Checks the addresses a host reaches.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string  $host  The normalized host.
+	 *
+	 * @throws UnsafeRequestException When the host doesn't resolve or any of its addresses isn't public.
+	 *
+	 * @return string|null The address to pin the connection to, or null when there's nothing to pin.
+	 */
+	protected function vet( string $host ): ?string
+	{
+		if ( $this->allowsPrivateHosts() ) {
+			return null;
+		}
+
+		if ( IpAddress::isIp( $host ) ) {
+			if ( ! IpAddress::isPublic( $host ) ) {
+				throw UnsafeRequestException::privateAddress( $host );
+			}
+
+			return null;
+		}
+
+		$addresses = $this->resolver->resolve( $host );
+
+		if ( [] === $addresses ) {
+			throw UnsafeRequestException::unresolvable( $host );
+		}
+
+		foreach ( $addresses as $address ) {
+			if ( ! IpAddress::isPublic( $address ) ) {
+				throw UnsafeRequestException::privateAddress( $host );
+			}
+		}
+
+		return $addresses[0];
+	}
+
+	/**
+	 * Builds the Guzzle options for one hop.
+	 *
+	 * A pinned request never goes through a proxy, including one from the
+	 * `HTTPS_PROXY` or `ALL_PROXY` environment variables: over a proxy the
+	 * proxy resolves the host itself, so the pin would mean nothing. Guzzle 8
+	 * reads `proxy.no` as final. Guzzle 7 leaves environment proxies to
+	 * libcurl, so it also gets `CURLOPT_NOPROXY`.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SafeUrl  $target   The checked URL.
+	 * @param  float    $timeout  The whole-request timeout, in seconds.
+	 *
+	 * @return array<string, mixed> The options.
+	 */
+	protected function transportOptions( SafeUrl $target, float $timeout ): array
+	{
+		$options = [
+			'allow_redirects' => false,
+			'connect_timeout' => min( $this->connectTimeout(), $timeout ),
+			'timeout'         => $timeout,
+			'verify'          => true,
+		];
+
+		if ( null !== $target->address && defined( 'CURLOPT_RESOLVE' ) ) {
+			$address = str_contains( $target->address, ':' ) ? '[' . $target->address . ']' : $target->address;
+
+			$options['curl']  = [ CURLOPT_RESOLVE => [ $target->host . ':' . $target->port . ':' . $address ] ];
+			$options['proxy'] = [ 'no' => [ '*' ] ];
+
+			if ( ! class_exists( ProxyOptions::class ) ) {
+				$options['curl'][ CURLOPT_NOPROXY ] = '*';
+			}
+		}
+
+		return $options;
+	}
+
+	/**
+	 * Resolves a Location header against the URL that sent it.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SafeUrl  $target    The URL that redirected.
+	 * @param  string   $location  The Location header.
+	 *
+	 * @throws UnsafeRequestException When the location is malformed.
+	 *
+	 * @return string The absolute URL to go to next.
+	 */
+	protected function resolveLocation( SafeUrl $target, string $location ): string
+	{
+		try {
+			return (string) UriResolver::resolve( new Uri( $target->url ), new Uri( trim( $location ) ) );
+		} catch ( MalformedUriException ) {
+			throw UnsafeRequestException::invalidUrl( __( 'The URL is not valid.' ), $target->host );
+		}
+	}
+
+	/**
+	 * Drops credential headers.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  mixed  $headers  The `headers` option.
+	 *
+	 * @return array<string, mixed> The headers, without Authorization, Cookie or Proxy-Authorization.
+	 */
+	protected function withoutCredentials( mixed $headers ): array
+	{
+		if ( ! is_array( $headers ) ) {
+			return [];
+		}
+
+		return array_filter(
+			$headers,
+			fn ( mixed $value, mixed $name ): bool => ! in_array( strtolower( (string) $name ), self::CREDENTIAL_HEADERS, true ),
+			ARRAY_FILTER_USE_BOTH,
+		);
+	}
+
+	/**
+	 * Sends one hop of a request, keeping at most `$maxBytes` of its body.
+	 *
+	 * The body goes into a LimitedStream, which aborts the transfer once it's
+	 * over the limit. A Content-Length over the limit aborts it as soon as the
+	 * headers arrive. The final size check covers responses that never pass
+	 * through the sink, such as `Http::fake()` ones.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string                $method    The HTTP method.
+	 * @param  SafeUrl               $target    The checked URL.
+	 * @param  array<string, mixed>  $options   The caller's request options.
+	 * @param  float                 $timeout   The time left before the whole request's deadline, in seconds.
+	 * @param  int|null              $maxBytes  The body limit. Null for HEAD, which has no body.
+	 *
+	 * @throws UnsafeRequestException When the body is over the limit.
+	 * @throws ConnectionException    When the host can't be reached or the request times out.
+	 *
+	 * @return Response The response.
+	 */
+	protected function dispatch( string $method, SafeUrl $target, array $options, float $timeout, ?int $maxBytes ): Response
+	{
+		$transport = $this->transportOptions( $target, $timeout );
+		$sink      = null;
+
+		if ( null !== $maxBytes ) {
+			$sink = new LimitedStream( $maxBytes );
+
+			$transport['sink']       = $sink;
+			$transport['on_headers'] = static function ( ResponseInterface $response ) use ( $sink ): void {
+				$sink->guardLength( $response->getHeaderLine( 'Content-Length' ) );
+			};
+		}
+
+		try {
+			$response = $this->http->withOptions( $transport )->send( $method, $target->url, $options );
+		} catch ( Throwable $exception ) {
+			if ( null !== $sink && $sink->exceeded ) {
+				throw UnsafeRequestException::tooLarge( $target->host, (int) $maxBytes );
+			}
+
+			throw $exception;
+		}
+
+		if ( null === $sink ) {
+			return $response;
+		}
+
+		if ( $sink->exceeded || $sink->announcesTooMuch( $response->header( 'Content-Length' ) ) || strlen( $response->body() ) > $maxBytes ) {
+			throw UnsafeRequestException::tooLarge( $target->host, (int) $maxBytes );
+		}
+
+		return $response;
+	}
+
+	/**
+	 * Reads a whole-number setting.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  mixed  $value    The value.
+	 * @param  int    $default  The default when it isn't usable.
+	 * @param  int    $minimum  The smallest usable value.
+	 *
+	 * @return int The value, or the default.
+	 */
+	protected function positiveInteger( mixed $value, int $default, int $minimum ): int
+	{
+		return is_numeric( $value ) && (int) $value >= $minimum ? (int) $value : $default;
+	}
+}
