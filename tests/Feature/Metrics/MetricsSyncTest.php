@@ -126,6 +126,29 @@ describe( 'account snapshots', function (): void {
 		expect( $this->fake->calls( FakeSocialNetwork::REFRESH_AUTH ) )->toHaveCount( 1 )
 			->and( SocialAccountMetric::query()->where( 'social_account_id', $account->id )->exists() )->toBeTrue();
 	} );
+
+	it( 'doesn\'t call the network when the gate closes during a due refresh', function (): void {
+		$account = SocialAccount::factory()->create( [
+			'auth' => new FakeAuthPayload( 'old-access', 'old-refresh', 'expiring', CarbonImmutable::now( 'UTC' )->addMinute() ),
+		] );
+		app()->instance( PublishingGate::class, new SwitchablePublishingGate( openChecks: 2 ) );
+
+		expect( fn () => ( $this->sync )()->syncAccount( $account ) )->toThrow( PublishingGateClosedException::class );
+
+		expect( $this->fake->calls( FakeSocialNetwork::REFRESH_AUTH ) )->toHaveCount( 1 )
+			->and( $this->fake->calls( FakeSocialNetwork::FETCH_ACCOUNT_METRICS ) )->toBeEmpty();
+	} );
+
+	it( 'doesn\'t retry the call when the gate closes during the refresh after a refusal', function (): void {
+		$this->fake->failOn( FakeSocialNetwork::FETCH_ACCOUNT_METRICS, FakeFailure::authentication() );
+		app()->instance( PublishingGate::class, new SwitchablePublishingGate( openChecks: 3 ) );
+
+		expect( fn () => ( $this->sync )()->syncAccount( $this->account ) )->toThrow( PublishingGateClosedException::class );
+
+		expect( $this->fake->calls( FakeSocialNetwork::REFRESH_AUTH ) )->toHaveCount( 1 )
+			->and( $this->fake->calls( FakeSocialNetwork::FETCH_ACCOUNT_METRICS ) )->toHaveCount( 1 )
+			->and( $this->account->fresh()->status )->toBe( AccountStatus::Connected );
+	} );
 } );
 
 describe( 'target totals', function (): void {

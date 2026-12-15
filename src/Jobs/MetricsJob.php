@@ -29,6 +29,7 @@ use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\Jobs\SyncJob;
 use Illuminate\Queue\SerializesModels;
 
 /**
@@ -38,7 +39,7 @@ use Illuminate\Queue\SerializesModels;
  * account. A closed publishing gate skips the sync. When the network can't
  * answer, the job is released and tried again, up to `$tries` times, and a
  * rate limit is waited out when it lifts within MAX_RATE_LIMIT_WAIT. Past
- * that, the job gives up until the next hourly run. Refused credentials move
+ * that, or on a `sync` queue, the job gives up until the next hourly run. Refused credentials move
  * the account to `reconnect_required` without failing the job.
  *
  * @package    ArtisanPack_UI
@@ -177,7 +178,12 @@ abstract class MetricsJob implements ShouldBeUnique, ShouldQueue
 	abstract protected function sync( MetricsSync $metrics ): void;
 
 	/**
-	 * Releases the job for another try, unless it has run out of tries.
+	 * Releases the job for another try, unless it has run out of tries or runs on a `sync` queue.
+	 *
+	 * A `sync` queue can't run a released job later, and a released job keeps
+	 * its uniqueness lock until `uniqueFor` runs out, which would block the
+	 * next sync of the account. There the job ends instead, and the next run
+	 * tries again.
 	 *
 	 * @since 1.0.0
 	 *
@@ -187,7 +193,7 @@ abstract class MetricsJob implements ShouldBeUnique, ShouldQueue
 	 */
 	protected function retryLater( int $delay ): void
 	{
-		if ( null === $this->job || $this->attempts() >= $this->tries ) {
+		if ( null === $this->job || $this->job instanceof SyncJob || $this->attempts() >= $this->tries ) {
 			return;
 		}
 

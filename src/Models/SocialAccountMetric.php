@@ -106,7 +106,8 @@ class SocialAccountMetric extends Model
 	 * Stores an account's counts as its snapshot for the UTC day they were captured on.
 	 *
 	 * Upserts on (`social_account_id`, `date`), so syncing again the same day
-	 * replaces the day's counts instead of adding a row.
+	 * replaces the day's counts instead of adding a row. The row is read back
+	 * from the write connection, so a lagging replica can't return a stale one.
 	 *
 	 * @since 1.0.0
 	 *
@@ -134,6 +135,7 @@ class SocialAccountMetric extends Model
 		);
 
 		return static::query()
+			->useWritePdo()
 			->where( 'social_account_id', $account->getKey() )
 			->where( 'date', $snapshot->getAttributes()['date'] )
 			->firstOrFail();

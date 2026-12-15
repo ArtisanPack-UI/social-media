@@ -180,6 +180,20 @@ describe( 'command', function (): void {
 		Bus::assertDispatched( SyncAccountMetrics::class, fn ( MetricsJob $job ): bool => $job->delay <= 3000 );
 	} );
 
+	it( 'ends a failed sync on a sync queue instead of releasing it, so the next run can sync', function (): void {
+		config( [ 'queue.default' => 'sync' ] );
+		$this->fake->failOn( FakeSocialNetwork::FETCH_ACCOUNT_METRICS, FakeFailure::rejected( 'Bad gateway.', retryable: true, httpStatus: 502 ) );
+		$this->fake->withAccountMetrics( new AccountMetrics( followers: 8 ) );
+
+		$this->artisan( 'social-media:sync-metrics' )->assertSuccessful();
+
+		expect( SocialAccountMetric::query()->count() )->toBe( 0 );
+
+		$this->artisan( 'social-media:sync-metrics' )->assertSuccessful();
+
+		expect( SocialAccountMetric::query()->value( 'followers' ) )->toBe( 8 );
+	} );
+
 	it( 'syncs every account end to end, even when one fails', function (): void {
 		config( [ 'queue.default' => 'sync' ] );
 

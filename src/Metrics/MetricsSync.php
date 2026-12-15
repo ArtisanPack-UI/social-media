@@ -201,6 +201,7 @@ class MetricsSync
 	 * @param  NetworkClient                      $client   A client bound to it, replaced when its credentials are refreshed.
 	 * @param  Collection<int, SocialPostTarget>  $targets  The batch, with first segments loaded.
 	 *
+	 * @throws PublishingGateClosedException                                  When the publishing gate closes before the batch is fetched.
 	 * @throws AuthenticationException|RateLimitedException|RejectedException When the network refuses or can't answer.
 	 *
 	 * @return int How many targets were written.
@@ -226,8 +227,6 @@ class MetricsSync
 			return 0;
 		}
 
-		$this->gate->check()->ensureOpen();
-
 		/** @var array<string, PostMetrics> $metrics */
 		$metrics = $this->call( $account, $client, static fn ( NetworkClient $client ): array => $client->fetchPostMetrics( array_values( $references ) ) );
 		$rows    = [];
@@ -250,6 +249,10 @@ class MetricsSync
 	/**
 	 * Calls the network, refreshing the credentials once if it refuses them.
 	 *
+	 * The publishing gate is checked right before each call, including the
+	 * retry after a refresh, so a gate that closes while a refresh is in
+	 * flight stops the call.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @template TResult
@@ -258,13 +261,16 @@ class MetricsSync
 	 * @param  NetworkClient                         $client   A client bound to it, replaced when its credentials are refreshed.
 	 * @param  Closure( NetworkClient ): TResult     $call     The call.
 	 *
-	 * @throws AuthenticationException When the network refuses the refreshed credentials too, or the refresh. The account now needs reconnecting.
+	 * @throws PublishingGateClosedException          When the publishing gate is closed.
+	 * @throws AuthenticationException                When the network refuses the refreshed credentials too, or the refresh. The account now needs reconnecting.
 	 * @throws RateLimitedException|RejectedException When the network can't answer right now.
 	 *
 	 * @return TResult What the call returned.
 	 */
 	protected function call( SocialAccount $account, NetworkClient &$client, Closure $call ): mixed
 	{
+		$this->gate->check()->ensureOpen();
+
 		try {
 			return $call( $client );
 		} catch ( AuthenticationException $exception ) {
@@ -275,6 +281,8 @@ class MetricsSync
 
 		$this->credentials->refresh( $account, $client );
 		$client = $this->credentials->client( $account );
+
+		$this->gate->check()->ensureOpen();
 
 		try {
 			return $call( $client );
