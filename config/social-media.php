@@ -9,6 +9,9 @@
  * @since      1.0.0
  */
 
+use ArtisanPackUI\SocialMedia\Networks\Mastodon\MastodonDriver;
+use ArtisanPackUI\SocialMedia\Networks\Network;
+
 return [
 
 	/*
@@ -24,7 +27,9 @@ return [
 	|
 	*/
 
-	'networks' => [],
+	'networks' => [
+		Network::MASTODON => MastodonDriver::class,
+	],
 
 	/*
 	|--------------------------------------------------------------------------

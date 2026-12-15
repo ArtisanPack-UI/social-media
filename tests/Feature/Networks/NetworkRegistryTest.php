@@ -6,13 +6,16 @@ use ArtisanPackUI\SocialMedia\Facades\SocialMedia;
 use ArtisanPackUI\SocialMedia\Networks\Contracts\NetworkDriver;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\InvalidNetworkDriverException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\UnknownNetworkException;
+use ArtisanPackUI\SocialMedia\Networks\Mastodon\MastodonDriver;
+use ArtisanPackUI\SocialMedia\Networks\Network;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
 use Illuminate\Contracts\Container\Container;
 use Tests\Fixtures\ExampleNetworkDriver;
 
-it( 'ships with an empty networks map', function (): void {
-	expect( config( 'social-media.networks' ) )->toBe( [] )
-		->and( app( NetworkRegistry::class )->keys() )->toBe( [] );
+it( 'ships with the Mastodon driver registered', function (): void {
+	expect( config( 'social-media.networks' ) )->toBe( [ Network::MASTODON => MastodonDriver::class ] )
+		->and( app( NetworkRegistry::class )->keys() )->toBe( [ Network::MASTODON ] )
+		->and( app( NetworkRegistry::class )->driver( Network::MASTODON ) )->toBeInstanceOf( MastodonDriver::class );
 } );
 
 it( 'is a singleton reachable through the facade', function (): void {
@@ -60,7 +63,7 @@ it( 'registers a driver at runtime with extend()', function (): void {
 		->and( $registry->driver( 'example' ) )->toBeInstanceOf( ExampleNetworkDriver::class )
 		->and( $received )->toBe( app() )
 		->and( $registry->has( 'example' ) )->toBeTrue()
-		->and( $registry->keys() )->toBe( [ 'example' ] );
+		->and( $registry->keys() )->toBe( [ Network::MASTODON, 'example' ] );
 } );
 
 it( 'lets a runtime registration replace a configured or already resolved driver', function (): void {
