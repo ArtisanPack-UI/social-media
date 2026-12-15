@@ -13,6 +13,8 @@ declare( strict_types=1 );
 
 namespace ArtisanPackUI\SocialMedia\Support;
 
+use ArtisanPackUI\SocialMedia\Exceptions\PublishingGateClosedException;
+
 /**
  * The answer from a PublishingGate: open, or closed with a reason.
  *
@@ -78,6 +80,25 @@ final readonly class GateDecision
 	public function isOpen(): bool
 	{
 		return $this->open;
+	}
+
+	/**
+	 * Throws when the gate is closed.
+	 *
+	 * Call it before any outbound call that uses stored credentials: a
+	 * refresh, a metrics sync or a revoke.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @throws PublishingGateClosedException When the gate is closed.
+	 *
+	 * @return void
+	 */
+	public function ensureOpen(): void
+	{
+		if ( ! $this->open ) {
+			throw new PublishingGateClosedException( $this );
+		}
 	}
 
 	/**

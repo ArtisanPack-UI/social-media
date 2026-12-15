@@ -507,6 +507,30 @@ it( 'fails the target and asks for a reconnect when authentication fails again a
 	Bus::assertNotDispatched( PublishToTarget::class );
 } );
 
+it( 'fails the target without refreshing when the gate closes before the refresh', function (): void {
+	app()->instance( PublishingGate::class, new SwitchablePublishingGate( openChecks: 1, reason: 'This is a staging copy.' ) );
+
+	$target  = publishingTarget( [ 'One', 'Two' ] );
+	$account = $target->account;
+	$before  = $account->auth->accessToken;
+	$this->fake->failSegment( 0, FakeFailure::authentication() );
+
+	$target = runTarget( $target );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Rejected )
+		->error->toBe( 'Publishing is paused: This is a staging copy.' );
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Failed, SegmentStatus::Pending ] );
+
+	expect( $account->fresh() )
+		->status->toBe( AccountStatus::Connected )
+		->and( $account->fresh()->auth->accessToken )->toBe( $before );
+
+	expect( $this->fake->calls( FakeSocialNetwork::REFRESH_AUTH ) )->toBeEmpty();
+	Bus::assertNotDispatched( PublishToTarget::class );
+} );
+
 it( 'asks for a reconnect when the refresh itself is refused', function (): void {
 	$target = publishingTarget();
 	$this->fake->failSegment( 0, FakeFailure::authentication() );

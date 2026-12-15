@@ -21,6 +21,7 @@ use ArtisanPackUI\SocialMedia\Enums\SegmentStatus;
 use ArtisanPackUI\SocialMedia\Enums\TargetErrorKind;
 use ArtisanPackUI\SocialMedia\Enums\TargetStatus;
 use ArtisanPackUI\SocialMedia\Exceptions\IllegalTransitionException;
+use ArtisanPackUI\SocialMedia\Exceptions\PublishingGateClosedException;
 use ArtisanPackUI\SocialMedia\Jobs\PublishToTarget;
 use ArtisanPackUI\SocialMedia\Models\SocialAccount;
 use ArtisanPackUI\SocialMedia\Models\SocialPostSegment;
@@ -225,6 +226,10 @@ class TargetSender
 						$index--;
 
 						continue;
+					} catch ( PublishingGateClosedException $closed ) {
+						$this->fail( $target, $segment, TargetErrorKind::Rejected, $closed->getMessage(), $resend );
+
+						return;
 					} catch ( AuthenticationException $refreshFailure ) {
 						$exception = $refreshFailure;
 					} catch ( RateLimitedException $refreshFailure ) {
@@ -439,7 +444,7 @@ class TargetSender
 		$decision = $this->gate->check();
 
 		if ( ! $decision->isOpen() ) {
-			return [ TargetErrorKind::Rejected, __( 'Publishing is paused: :reason', [ 'reason' => (string) $decision->reason() ] ) ];
+			return [ TargetErrorKind::Rejected, ( new PublishingGateClosedException( $decision ) )->getMessage() ];
 		}
 
 		$account->refresh();
