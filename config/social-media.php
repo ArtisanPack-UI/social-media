@@ -190,12 +190,29 @@ return [
 	| batch_size:     posts asked about in one fetchPostMetrics() call. The
 	|                 network client splits them further where it needs to.
 	|
+	| social-media:prune-metrics deletes old metrics. Schedule it daily.
+	|
+	| account_retention_days: days of daily follower snapshots kept. Two
+	|                         years by default.
+	| target_retention_days:  days a post's totals are kept after their last
+	|                         sync. A year by default. Keep it above
+	|                         window_days, or posts still being synced lose
+	|                         their totals until the next sync.
+	|                         For either, null keeps the rows forever, and a
+	|                         value under 1 falls back to the default. At
+	|                         most 36500 (a hundred years).
+	| prune_chunk_size:       rows deleted per statement, so pruning never
+	|                         holds long locks. At most 10000.
+	|
 	*/
 
 	'metrics' => [
-		'window_days'    => 30,
-		'jitter_seconds' => 900,
-		'batch_size'     => 100,
+		'window_days'            => 30,
+		'jitter_seconds'         => 900,
+		'batch_size'             => 100,
+		'account_retention_days' => 730,
+		'target_retention_days'  => 365,
+		'prune_chunk_size'       => 1000,
 	],
 
 ];

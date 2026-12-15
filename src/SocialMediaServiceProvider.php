@@ -15,6 +15,7 @@ declare( strict_types=1 );
 
 namespace ArtisanPackUI\SocialMedia;
 
+use ArtisanPackUI\SocialMedia\Console\Commands\PruneMetricsCommand;
 use ArtisanPackUI\SocialMedia\Console\Commands\PublishDueCommand;
 use ArtisanPackUI\SocialMedia\Console\Commands\RefreshAccountsCommand;
 use ArtisanPackUI\SocialMedia\Console\Commands\SyncMetricsCommand;
@@ -84,6 +85,7 @@ class SocialMediaServiceProvider extends ServiceProvider
 
 		if ( $this->app->runningInConsole() ) {
 			$this->commands( [
+				PruneMetricsCommand::class,
 				PublishDueCommand::class,
 				RefreshAccountsCommand::class,
 				SyncMetricsCommand::class,
