@@ -15,6 +15,7 @@ namespace ArtisanPackUI\SocialMedia;
 
 use ArtisanPackUI\SocialMedia\Contracts\MediaResolver;
 use ArtisanPackUI\SocialMedia\Media\MediaResolvers;
+use ArtisanPackUI\SocialMedia\Metrics\MetricsAggregator;
 use ArtisanPackUI\SocialMedia\Networks\Capabilities\ContentValidator;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
 use ArtisanPackUI\SocialMedia\Publishing\PublishingStatus;
@@ -80,6 +81,18 @@ class SocialMedia
 	public function status(): PublishingStatus
 	{
 		return app( PublishingStatus::class );
+	}
+
+	/**
+	 * Gets the rollups analytics pages and dashboard widgets read. They read local tables only.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return MetricsAggregator The aggregator.
+	 */
+	public function metrics(): MetricsAggregator
+	{
+		return app( MetricsAggregator::class );
 	}
 
 	/**
