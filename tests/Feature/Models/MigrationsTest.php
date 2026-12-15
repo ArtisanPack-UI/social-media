@@ -13,8 +13,8 @@ use Illuminate\Support\Facades\Schema;
 
 uses( RefreshDatabase::class );
 
-it( 'creates the account, post, target and segment tables', function (): void {
-	foreach ( [ Tables::ACCOUNTS, Tables::POSTS, Tables::POST_TARGETS, Tables::POST_SEGMENTS ] as $table ) {
+it( 'creates every package table', function (): void {
+	foreach ( Tables::all() as $table ) {
 		expect( Schema::hasTable( $table ) )->toBeTrue();
 	}
 } );
@@ -27,10 +27,12 @@ it( 'names every index explicitly with the sm_ prefix', function ( string $table
 
 	expect( $names )->toEqualCanonicalizing( $expected );
 } )->with( [
-	'accounts' => [ Tables::ACCOUNTS, [ 'sm_accounts_network_external_unique', 'sm_accounts_credential_key_index' ] ],
-	'posts'    => [ Tables::POSTS, [ 'sm_posts_status_scheduled_index', 'sm_posts_scheduled_index', 'sm_posts_source_index' ] ],
-	'targets'  => [ Tables::POST_TARGETS, [ 'sm_targets_post_account_unique', 'sm_targets_status_started_index', 'sm_targets_account_published_index' ] ],
-	'segments' => [ Tables::POST_SEGMENTS, [ 'sm_segments_target_position_unique', 'sm_segments_idempotency_unique' ] ],
+	'accounts'        => [ Tables::ACCOUNTS, [ 'sm_accounts_network_external_unique', 'sm_accounts_credential_key_index' ] ],
+	'posts'           => [ Tables::POSTS, [ 'sm_posts_status_scheduled_index', 'sm_posts_scheduled_index', 'sm_posts_source_index' ] ],
+	'targets'         => [ Tables::POST_TARGETS, [ 'sm_targets_post_account_unique', 'sm_targets_status_started_index', 'sm_targets_account_published_index' ] ],
+	'segments'        => [ Tables::POST_SEGMENTS, [ 'sm_segments_target_position_unique', 'sm_segments_idempotency_unique' ] ],
+	'account metrics' => [ Tables::ACCOUNT_METRICS, [ 'sm_account_metrics_account_date_unique', 'sm_account_metrics_date_index' ] ],
+	'target metrics'  => [ Tables::TARGET_METRICS, [ 'sm_target_metrics_target_unique', 'sm_target_metrics_synced_index' ] ],
 ] );
 
 it( 'stores time columns as date-times, not timestamps', function ( string $table, array $columns ): void {
@@ -47,10 +49,12 @@ it( 'stores time columns as date-times, not timestamps', function ( string $tabl
 		}
 	}
 } )->with( [
-	'accounts' => [ Tables::ACCOUNTS, [ 'connected_at', 'last_verified_at', 'created_at', 'updated_at' ] ],
-	'posts'    => [ Tables::POSTS, [ 'scheduled_at', 'created_at', 'updated_at' ] ],
-	'targets'  => [ Tables::POST_TARGETS, [ 'publishing_started_at', 'retry_at', 'published_at', 'created_at', 'updated_at' ] ],
-	'segments' => [ Tables::POST_SEGMENTS, [ 'first_attempted_at', 'published_at', 'created_at', 'updated_at' ] ],
+	'accounts'        => [ Tables::ACCOUNTS, [ 'connected_at', 'last_verified_at', 'created_at', 'updated_at' ] ],
+	'posts'           => [ Tables::POSTS, [ 'scheduled_at', 'created_at', 'updated_at' ] ],
+	'targets'         => [ Tables::POST_TARGETS, [ 'publishing_started_at', 'retry_at', 'published_at', 'created_at', 'updated_at' ] ],
+	'segments'        => [ Tables::POST_SEGMENTS, [ 'first_attempted_at', 'published_at', 'created_at', 'updated_at' ] ],
+	'account metrics' => [ Tables::ACCOUNT_METRICS, [ 'captured_at' ] ],
+	'target metrics'  => [ Tables::TARGET_METRICS, [ 'synced_at' ] ],
 ] );
 
 it( 'cascades target deletes from posts and restricts them from accounts', function (): void {
@@ -64,6 +68,13 @@ it( 'cascades target deletes from posts and restricts them from accounts', funct
 		->mapWithKeys( fn ( array $key ): array => [ $key['columns'][0] => strtolower( (string) $key['on_delete'] ) ] );
 
 	expect( $segmentKeys['social_post_target_id'] )->toBe( 'cascade' );
+
+	foreach ( [ Tables::ACCOUNT_METRICS => 'social_account_id', Tables::TARGET_METRICS => 'social_post_target_id' ] as $table => $column ) {
+		$metricKeys = collect( Schema::getForeignKeys( $table ) )
+			->mapWithKeys( fn ( array $key ): array => [ $key['columns'][0] => strtolower( (string) $key['on_delete'] ) ] );
+
+		expect( $metricKeys[ $column ] )->toBe( 'cascade' );
+	}
 } );
 
 it( 'deletes a post\'s targets and segments with it', function (): void {
