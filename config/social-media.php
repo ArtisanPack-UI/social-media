@@ -9,6 +9,7 @@
  * @since      1.0.0
  */
 
+use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyDriver;
 use ArtisanPackUI\SocialMedia\Networks\Mastodon\MastodonDriver;
 use ArtisanPackUI\SocialMedia\Networks\Network;
 
@@ -29,6 +30,7 @@ return [
 
 	'networks' => [
 		Network::MASTODON => MastodonDriver::class,
+		Network::BLUESKY  => BlueskyDriver::class,
 	],
 
 	/*
@@ -127,6 +129,20 @@ return [
 		'timeout'             => 20,
 		'max_redirects'       => 3,
 		'max_response_bytes'  => 5242880,
+	],
+
+	/*
+	|--------------------------------------------------------------------------
+	| Bluesky
+	|--------------------------------------------------------------------------
+	|
+	| plc_url: the PLC directory that `did:plc` documents are read from, to
+	|          find an account's PDS. Requests to it go through SafeHttp.
+	|
+	*/
+
+	'bluesky' => [
+		'plc_url' => env( 'SOCIAL_BLUESKY_PLC_URL', 'https://plc.directory' ),
 	],
 
 	/*

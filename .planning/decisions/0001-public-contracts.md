@@ -175,6 +175,8 @@ Replies are a separate method on a capability interface, not a nullable argument
 
 Keys stay time-ordered, and the same segment always gets the same key. Before re-sending after an ambiguous failure, the client calls `com.atproto.repo.getRecord` for that key. If the record exists, the client returns it as the published post instead of creating it again. That's why the guarantee is `permanent()`.
 
+Two UUIDv7 keys made in the same millisecond share `rand_a` and can share the low bits of `rand_b`, so their TIDs can collide (#16 measured about 1 in 7,000 keys with ramsey/uuid). Each record therefore carries the segment's full idempotency key in an extra `artisanpackIdempotencyKey` field, which lexicon records allow. A `getRecord` hit only counts when that field matches. A key that holds another segment's record is skipped, and the client tries the same timestamp plus 1, 2, … microseconds (at most 16 keys). The sequence is the same on every attempt, so a retry walks to its own record. The PDS answers a duplicate rkey on `createRecord` with a generic 500 (an `Error` thrown by the MST), so that write is ambiguous and is resolved the same way.
+
 ## Stateless auth helpers
 
 Rules for every helper:

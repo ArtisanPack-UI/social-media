@@ -1,0 +1,600 @@
+[
+	{
+		"input": "Hello @alice.bsky.social and #php https://example.com/some/really/long/path?x=1 and example.org.",
+		"text": "Hello @alice.bsky.social and #php example.com/some/really/... and example.org.",
+		"facets": [
+			{
+				"index": {
+					"byteStart": 6,
+					"byteEnd": 24
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#mention",
+						"did": "alice.bsky.social"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 29,
+					"byteEnd": 33
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "php"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 34,
+					"byteEnd": 61
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#link",
+						"uri": "https://example.com/some/really/long/path?x=1"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 66,
+					"byteEnd": 77
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#link",
+						"uri": "https://example.org"
+					}
+				]
+			}
+		]
+	},
+	{
+		"input": "émoji 🎉 #café ＃日本 $AAPL, (https://example.com/a) done!",
+		"text": "émoji 🎉 #café ＃日本 $AAPL, (example.com/a) done!",
+		"facets": [
+			{
+				"index": {
+					"byteStart": 12,
+					"byteEnd": 18
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "café"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 19,
+					"byteEnd": 28
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "日本"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 29,
+					"byteEnd": 34
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "$AAPL"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 37,
+					"byteEnd": 50
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#link",
+						"uri": "https://example.com/a"
+					}
+				]
+			}
+		]
+	},
+	{
+		"input": "Mentions: @bob.test, @nope, @carol.example.com. tag #123 #a1 #tag!!",
+		"text": "Mentions: @bob.test, @nope, @carol.example.com. tag #123 #a1 #tag!!",
+		"facets": [
+			{
+				"index": {
+					"byteStart": 10,
+					"byteEnd": 19
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#mention",
+						"did": "bob.test"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 28,
+					"byteEnd": 46
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#mention",
+						"did": "carol.example.com"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 57,
+					"byteEnd": 60
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "a1"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 61,
+					"byteEnd": 65
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "tag"
+					}
+				]
+			}
+		]
+	},
+	{
+		"input": "Bare www.example.com/path/that/is/long and http://localhost:8080/x and EXAMPLE.COM",
+		"text": "Bare www.example.com/path/that/is/long and localhost:8080/x and EXAMPLE.COM",
+		"facets": [
+			{
+				"index": {
+					"byteStart": 5,
+					"byteEnd": 38
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#link",
+						"uri": "https://www.example.com/path/that/is/long"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 43,
+					"byteEnd": 59
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#link",
+						"uri": "http://localhost:8080/x"
+					}
+				]
+			}
+		]
+	},
+	{
+		"input": "Trailing paren (see https://en.wikipedia.org/wiki/Foo_(bar)) and https://x.com/y).",
+		"text": "Trailing paren (see en.wikipedia.org/wiki/Foo_(ba... and x.com/y).",
+		"facets": [
+			{
+				"index": {
+					"byteStart": 20,
+					"byteEnd": 52
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#link",
+						"uri": "https://en.wikipedia.org/wiki/Foo_(bar))"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 57,
+					"byteEnd": 64
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#link",
+						"uri": "https://x.com/y"
+					}
+				]
+			}
+		]
+	},
+	{
+		"input": "Multi\nline\n#tag1\n@dan.bsky.social\nhttps://bsky.app/profile/dan.bsky.social/post/3k",
+		"text": "Multi\nline\n#tag1\n@dan.bsky.social\nbsky.app/profile/dan....",
+		"facets": [
+			{
+				"index": {
+					"byteStart": 11,
+					"byteEnd": 16
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "tag1"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 17,
+					"byteEnd": 33
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#mention",
+						"did": "dan.bsky.social"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 34,
+					"byteEnd": 58
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#link",
+						"uri": "https://bsky.app/profile/dan.bsky.social/post/3k"
+					}
+				]
+			}
+		]
+	},
+	{
+		"input": "👩‍👩‍👧 #👍 #tag️ #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"text": "👩‍👩‍👧 #👍 #tag️ #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"facets": [
+			{
+				"index": {
+					"byteStart": 19,
+					"byteEnd": 24
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "👍"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 25,
+					"byteEnd": 32
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "tag️"
+					}
+				]
+			}
+		]
+	},
+	{
+		"input": "$TSLA and $toolong and ($ab) $X1.",
+		"text": "$TSLA and $toolong and ($ab) $X1.",
+		"facets": [
+			{
+				"index": {
+					"byteStart": 0,
+					"byteEnd": 5
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "$TSLA"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 24,
+					"byteEnd": 27
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "$AB"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 29,
+					"byteEnd": 32
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "$X1"
+					}
+				]
+			}
+		]
+	},
+	{
+		"input": "Ünïcödé https://bücher.example/straße/ist/lang/genug?q=ä#frag after",
+		"text": "Ünïcödé xn--bcher-kva.example/stra%C3%9Fe/... after",
+		"facets": [
+			{
+				"index": {
+					"byteStart": 12,
+					"byteEnd": 49
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#link",
+						"uri": "https://bücher.example/straße/ist/lang/genug?q=ä#frag"
+					}
+				]
+			}
+		]
+	},
+	{
+		"input": "no facets here, just text.",
+		"text": "no facets here, just text.",
+		"facets": []
+	},
+	{
+		"input": "nbsp https://example.com/one and﻿https://example.com/two",
+		"text": "nbsp example.com/one and﻿example.com/two",
+		"facets": [
+			{
+				"index": {
+					"byteStart": 6,
+					"byteEnd": 21
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#link",
+						"uri": "https://example.com/one"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 28,
+					"byteEnd": 43
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#link",
+						"uri": "https://example.com/two"
+					}
+				]
+			}
+		]
+	},
+	{
+		"input": "(@alice.bsky.social) @a.com_x @x.y- @UPPER.COM @mixed.Com",
+		"text": "(@alice.bsky.social) @a.com_x @x.y- @UPPER.COM @mixed.Com",
+		"facets": [
+			{
+				"index": {
+					"byteStart": 1,
+					"byteEnd": 19
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#mention",
+						"did": "alice.bsky.social"
+					}
+				]
+			}
+		]
+	},
+	{
+		"input": "#1a #a​b #­soft #tag⁠x #日本語のタグ。 #end.",
+		"text": "#1a #a​b #­soft #tag⁠x #日本語のタグ。 #end.",
+		"facets": [
+			{
+				"index": {
+					"byteStart": 0,
+					"byteEnd": 3
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "1a"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 4,
+					"byteEnd": 6
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "a"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 19,
+					"byteEnd": 23
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "tag"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 28,
+					"byteEnd": 47
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "日本語のタグ"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 51,
+					"byteEnd": 55
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "end"
+					}
+				]
+			}
+		]
+	},
+	{
+		"input": "https://evil.example\\@bank.com/path and HTTPS://SHOUT.example/abc",
+		"text": "evil.example/@bank.com/path and HTTPS://SHOUT.example/abc",
+		"facets": [
+			{
+				"index": {
+					"byteStart": 0,
+					"byteEnd": 27
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#link",
+						"uri": "https://evil.example\\@bank.com/path"
+					}
+				]
+			}
+		]
+	},
+	{
+		"input": "see example.com.) and (example.co.uk/a/b/c/d/e/f/g) x.y.invalidtld",
+		"text": "see example.com.) and (example.co.uk/a/b/c/d/e/f/g) x.y.invalidtld",
+		"facets": [
+			{
+				"index": {
+					"byteStart": 4,
+					"byteEnd": 16
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#link",
+						"uri": "https://example.com."
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 23,
+					"byteEnd": 50
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#link",
+						"uri": "https://example.co.uk/a/b/c/d/e/f/g"
+					}
+				]
+			}
+		]
+	},
+	{
+		"input": "emoji first 😀https://example.com/x",
+		"text": "emoji first 😀https://example.com/x",
+		"facets": []
+	},
+	{
+		"input": "$AAPL’s rise; $BRK. $A $ABCDEF",
+		"text": "$AAPL’s rise; $BRK. $A $ABCDEF",
+		"facets": [
+			{
+				"index": {
+					"byteStart": 0,
+					"byteEnd": 5
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "$AAPL"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 16,
+					"byteEnd": 20
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "$BRK"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 22,
+					"byteEnd": 24
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "$A"
+					}
+				]
+			}
+		]
+	},
+	{
+		"input": "line\r\nhttps://example.com/crlf/very/long/path/here\r\n#crlf",
+		"text": "line\r\nexample.com/crlf/very/lo...\r\n#crlf",
+		"facets": [
+			{
+				"index": {
+					"byteStart": 6,
+					"byteEnd": 33
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#link",
+						"uri": "https://example.com/crlf/very/long/path/here"
+					}
+				]
+			},
+			{
+				"index": {
+					"byteStart": 35,
+					"byteEnd": 40
+				},
+				"features": [
+					{
+						"$type": "app.bsky.richtext.facet#tag",
+						"tag": "crlf"
+					}
+				]
+			}
+		]
+	}
+]
