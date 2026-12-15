@@ -51,3 +51,106 @@ function publishingTarget( array|string $segments = 'Hello world' ): ArtisanPack
 {
 	return postWithTarget( ArtisanPackUI\SocialMedia\Enums\PostStatus::Publishing, $segments )->targets()->firstOrFail();
 }
+
+/**
+ * Writes an image fixture to a temporary file with GD, skipping the test when GD can't write the type.
+ *
+ * Noisy images barely compress, so their files are large for their size.
+ *
+ * @since 1.0.0
+ *
+ * @param  int     $width   The width.
+ * @param  int     $height  The height.
+ * @param  string  $mime    The type: image/png (the default), image/gif or image/jpeg.
+ * @param  bool    $noisy   Whether to fill it with random pixels instead of a gradient.
+ *
+ * @return string The file's path. It's deleted when the test run ends.
+ */
+function imageFixture( int $width, int $height, string $mime = 'image/png', bool $noisy = false ): string
+{
+	$engine = new ArtisanPackUI\SocialMedia\Media\Engines\GdImageEngine();
+
+	if ( ! $engine->supports( $mime ) ) {
+		test()->markTestSkipped( sprintf( 'GD can\'t write %s here.', $mime ) );
+	}
+
+	$image = imagecreatetruecolor( $width, $height );
+
+	for ( $y = 0; $y < $height; $y++ ) {
+		for ( $x = 0; $x < $width; $x++ ) {
+			$color = $noisy
+				? random_int( 0, 0xFFFFFF )
+				: ( ( (int) ( 255 * $x / max( 1, $width ) ) ) << 16 ) | ( ( (int) ( 255 * $y / max( 1, $height ) ) ) << 8 ) | 128;
+
+			imagesetpixel( $image, $x, $y, $color );
+		}
+	}
+
+	$path = fixturePath();
+
+	match ( $mime ) {
+		'image/gif'  => imagegif( $image, $path ),
+		'image/jpeg' => imagejpeg( $image, $path, 95 ),
+		default      => imagepng( $image, $path, 9 ),
+	};
+
+	return $path;
+}
+
+/**
+ * Gets a new temporary path for a fixture, deleted when the test run ends.
+ *
+ * @since 1.0.0
+ *
+ * @param  string  $contents  What to write to it.
+ *
+ * @return string The path.
+ */
+function fixturePath( string $contents = '' ): string
+{
+	static $paths = null;
+
+	if ( null === $paths ) {
+		$paths = new ArrayObject();
+
+		register_shutdown_function( static function () use ( $paths ): void {
+			foreach ( $paths as $path ) {
+				if ( is_file( $path ) ) {
+					@unlink( $path );
+				}
+			}
+		} );
+	}
+
+	$path = (string) tempnam( sys_get_temp_dir(), 'sm-fixture-' );
+	file_put_contents( $path, $contents );
+	$paths[] = $path;
+
+	return $path;
+}
+
+/**
+ * Resolves a fixture file as a media resolver would.
+ *
+ * @since 1.0.0
+ *
+ * @param  string       $path       The file.
+ * @param  string|null  $altText    The default alt text.
+ * @param  bool         $temporary  Whether the package should delete it after use.
+ * @param  string|null  $mime       The MIME type, read from the file when null.
+ *
+ * @return ArtisanPackUI\SocialMedia\Support\ResolvedMedia The resolved media.
+ */
+function resolvedFixture( string $path, ?string $altText = null, bool $temporary = false, ?string $mime = null ): ArtisanPackUI\SocialMedia\Support\ResolvedMedia
+{
+	$info = @getimagesize( $path );
+
+	return new ArtisanPackUI\SocialMedia\Support\ResolvedMedia(
+		path: $path,
+		mime: $mime ?? ( false === $info ? 'application/octet-stream' : $info['mime'] ),
+		altText: $altText,
+		width: false === $info ? 0 : $info[0],
+		height: false === $info ? 0 : $info[1],
+		temporary: $temporary,
+	);
+}

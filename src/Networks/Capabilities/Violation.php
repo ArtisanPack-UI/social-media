@@ -102,6 +102,24 @@ final readonly class Violation implements JsonSerializable
 	public const MEDIA_TOO_LARGE = 'media_too_large';
 
 	/**
+	 * A media item no longer exists: the media resolver returned null for it, or it has no id. `index` is the 0-based media index.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var string
+	 */
+	public const MEDIA_NOT_FOUND = 'media_not_found';
+
+	/**
+	 * The post has images, but no media resolver is configured, or the configured one is invalid.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var string
+	 */
+	public const MEDIA_RESOLVER_MISSING = 'media_resolver_missing';
+
+	/**
 	 * A media item's alt text is longer than the network allows. `index` is the 0-based media index.
 	 *
 	 * @since 1.0.0
@@ -257,6 +275,8 @@ final readonly class Violation implements JsonSerializable
 			self::TOO_MANY_MEDIA         => __( 'The post has :actual images. The limit is :limit.', $replace ),
 			self::MEDIA_TYPE_UNSUPPORTED => __( 'Media item :item is a type this network doesn\'t accept.', $replace ),
 			self::MEDIA_TOO_LARGE        => __( 'Image :item is too large for this network, even after resizing.', $replace ),
+			self::MEDIA_NOT_FOUND        => __( 'Image :item can\'t be found. It may have been deleted.', $replace ),
+			self::MEDIA_RESOLVER_MISSING => __( 'The post has images, but no media resolver is configured. Set :key.', [ 'key' => 'social-media.media.resolver' ] ),
 			self::ALT_TEXT_TOO_LONG      => __( 'The alt text for image :item is :actual characters long. The limit is :limit.', $replace ),
 			self::THREAD_UNSUPPORTED     => __( 'This network doesn\'t support threads. Combine the posts into one.' ),
 			self::LINK_CARD_DROPPED      => __( 'The link preview won\'t be shown, because the post has images.' ),

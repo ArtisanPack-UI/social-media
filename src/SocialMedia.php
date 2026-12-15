@@ -13,11 +13,14 @@ declare( strict_types=1 );
 
 namespace ArtisanPackUI\SocialMedia;
 
+use ArtisanPackUI\SocialMedia\Contracts\MediaResolver;
+use ArtisanPackUI\SocialMedia\Media\MediaResolvers;
 use ArtisanPackUI\SocialMedia\Networks\Capabilities\ContentValidator;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
 use ArtisanPackUI\SocialMedia\Publishing\PublishingStatus;
 use ArtisanPackUI\SocialMedia\Publishing\SocialPublisher;
 use ArtisanPackUI\SocialMedia\Testing\FakeSocialNetwork;
+use Closure;
 
 /**
  * Entry point for the social media package, reached through the SocialMedia facade.
@@ -77,6 +80,20 @@ class SocialMedia
 	public function status(): PublishingStatus
 	{
 		return app( PublishingStatus::class );
+	}
+
+	/**
+	 * Registers the media resolver at runtime, ahead of the `social-media.media.resolver` config. Null removes it.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  Closure|MediaResolver|null  $resolver  A closure that takes a media id and returns ResolvedMedia or null, or a resolver.
+	 *
+	 * @return void
+	 */
+	public function resolveMediaUsing( Closure|MediaResolver|null $resolver ): void
+	{
+		app( MediaResolvers::class )->using( $resolver );
 	}
 
 	/**

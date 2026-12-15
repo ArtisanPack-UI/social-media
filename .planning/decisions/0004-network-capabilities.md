@@ -166,6 +166,7 @@ The codes are stable strings that a host can switch on:
 
 - `text_too_long`, `text_too_many_bytes`, `text_block_too_long`, `text_empty`
 - `too_many_media`, `media_type_unsupported`, `media_too_large` (still too large after `ImagePreparer`), `alt_text_too_long`
+- `media_not_found` (the resolver returned `null`) and `media_resolver_missing` (no resolver configured, or the config names something that isn't one), added by #13
 - `thread_unsupported`
 - `link_card_dropped`: informational only. It never blocks a post and is never a reason to skip a target.
 
