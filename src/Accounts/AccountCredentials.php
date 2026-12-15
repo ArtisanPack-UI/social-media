@@ -13,7 +13,9 @@ declare( strict_types=1 );
 
 namespace ArtisanPackUI\SocialMedia\Accounts;
 
+use ArtisanPackUI\SocialMedia\Contracts\PublishingGate;
 use ArtisanPackUI\SocialMedia\Enums\AccountStatus;
+use ArtisanPackUI\SocialMedia\Exceptions\PublishingGateClosedException;
 use ArtisanPackUI\SocialMedia\Models\SocialAccount;
 use ArtisanPackUI\SocialMedia\Networks\Contracts\AuthPayload;
 use ArtisanPackUI\SocialMedia\Networks\Contracts\NetworkClient;
@@ -25,8 +27,10 @@ use RuntimeException;
  * Refreshes an account's stored credentials and flags accounts that need reconnecting.
  *
  * The publish jobs use it for their one refresh after an authentication
- * failure. Locking on the credential key, the publishing gate check and the
- * AccountReconnectRequired event arrive with token refresh (#18).
+ * failure. A refresh is refused while the publishing gate is closed, because a
+ * cloned database holds production's rotating refresh tokens. Locking on the
+ * credential key and the AccountReconnectRequired event arrive with token
+ * refresh (#18).
  *
  * @package    ArtisanPack_UI
  * @subpackage SocialMedia
@@ -36,17 +40,30 @@ use RuntimeException;
 class AccountCredentials
 {
 	/**
+	 * Creates the service.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  PublishingGate  $gate  The host's publishing gate.
+	 */
+	public function __construct( protected PublishingGate $gate )
+	{
+	}
+
+	/**
 	 * Exchanges an account's credentials for fresh ones and stores them.
 	 *
 	 * The new payload is written to every account that shares the credential
 	 * key, because they share one grant: a rotated refresh token left on a
-	 * sibling account would be spent.
+	 * sibling account would be spent. The gate is checked first: while it's
+	 * closed, the network isn't called and nothing is stored.
 	 *
 	 * @since 1.0.0
 	 *
 	 * @param  SocialAccount  $account  The account.
 	 * @param  NetworkClient  $client   A client bound to the account.
 	 *
+	 * @throws PublishingGateClosedException             When the publishing gate is closed.
 	 * @throws AuthenticationException|RejectedException When the network refuses the refresh.
 	 * @throws RuntimeException                          When an account's save is refused. Nothing is stored.
 	 *
@@ -54,6 +71,8 @@ class AccountCredentials
 	 */
 	public function refresh( SocialAccount $account, NetworkClient $client ): SocialAccount
 	{
+		$this->gate->check()->ensureOpen();
+
 		$payload = $client->refreshAuth();
 		$key     = $account->getAttribute( 'credential_key' );
 

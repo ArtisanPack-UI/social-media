@@ -15,7 +15,6 @@ declare( strict_types=1 );
 
 namespace ArtisanPackUI\SocialMedia;
 
-use ArtisanPackUI\SocialMedia\Accounts\AccountCredentials;
 use ArtisanPackUI\SocialMedia\Console\Commands\PublishDueCommand;
 use ArtisanPackUI\SocialMedia\Contracts\PublishingGate;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
@@ -53,7 +52,6 @@ class SocialMediaServiceProvider extends ServiceProvider
 		$this->app->singleton( PublishingStatus::class );
 		$this->app->singleton( SocialPublisher::class );
 		$this->app->singleton( SocialMedia::class );
-		$this->app->singleton( AccountCredentials::class );
 		$this->app->bind( PublishingGate::class, fn ( Application $app ): PublishingGate => $this->makeGate( $app ) );
 		$this->app->alias( SocialMedia::class, 'social-media' );
 	}
