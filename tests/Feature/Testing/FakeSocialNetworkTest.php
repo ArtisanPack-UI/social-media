@@ -17,6 +17,7 @@ use ArtisanPackUI\SocialMedia\Networks\Data\PostReference;
 use ArtisanPackUI\SocialMedia\Networks\Data\PublishRequest;
 use ArtisanPackUI\SocialMedia\Networks\Data\ReplyContext;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RejectedException;
+use ArtisanPackUI\SocialMedia\Networks\Mastodon\MastodonAuthPayload;
 use ArtisanPackUI\SocialMedia\Networks\Network;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
 use ArtisanPackUI\SocialMedia\Networks\Tumblr\TumblrCapabilities;
@@ -63,13 +64,13 @@ function publishThread( NetworkClient&SupportsThreads $client, array $bodies ): 
 }
 
 describe( 'swapping', function (): void {
-	it( 'replaces any network key in the registry', function (): void {
+	it( 'replaces any network key in the registry, keeping a real driver\'s payload class', function (): void {
 		$fake = FakeSocialNetwork::swap( Network::MASTODON );
 
 		expect( app( NetworkRegistry::class )->driver( Network::MASTODON ) )->toBe( $fake )
 			->and( $fake->key() )->toBe( Network::MASTODON )
 			->and( $fake->label() )->toBe( 'Mastodon' )
-			->and( $fake->authPayloadClass() )->toBe( FakeAuthPayload::class );
+			->and( $fake->authPayloadClass() )->toBe( MastodonAuthPayload::class );
 	} );
 
 	it( 'is reachable through the facade', function (): void {
@@ -425,13 +426,14 @@ describe( 'connecting', function (): void {
 		$account = SocialAccount::connect( $fake->connection(
 			externalId: '109@mastodon.example',
 			handle: 'jacob',
+			auth: new MastodonAuthPayload( 'https://mastodon.example', '109', 'client', 'secret', 'token' ),
 			instanceUrl: 'https://mastodon.example',
 			metadata: [ 'instance_limits' => [ 'max_characters' => 1000 ] ],
 		) );
 
 		expect( $account->network )->toBe( Network::MASTODON )
 			->and( $account->external_id )->toBe( '109@mastodon.example' )
-			->and( $account->fresh()->auth )->toBeInstanceOf( FakeAuthPayload::class )
+			->and( $account->fresh()->auth )->toBeInstanceOf( MastodonAuthPayload::class )
 			->and( $fake->capabilities( $account )->text->maxLength )->toBe( 1000 );
 
 		Event::assertDispatched( AccountConnected::class );
