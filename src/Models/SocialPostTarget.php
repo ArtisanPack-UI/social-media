@@ -25,6 +25,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use InvalidArgumentException;
 
 /**
@@ -56,6 +57,7 @@ use InvalidArgumentException;
  * @property-read SocialPost                          $post
  * @property-read SocialAccount                       $account
  * @property-read Collection<int, SocialPostSegment>  $segments
+ * @property-read SocialTargetMetric|null             $metric
  */
 class SocialPostTarget extends Model
 {
@@ -151,6 +153,18 @@ class SocialPostTarget extends Model
 	public function segments(): HasMany
 	{
 		return $this->hasMany( SocialPostSegment::class, 'social_post_target_id' )->orderBy( 'position' );
+	}
+
+	/**
+	 * Gets the target's latest engagement totals, once metrics have been synced.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return HasOne<SocialTargetMetric, $this> The totals.
+	 */
+	public function metric(): HasOne
+	{
+		return $this->hasOne( SocialTargetMetric::class, 'social_post_target_id' );
 	}
 
 	/**

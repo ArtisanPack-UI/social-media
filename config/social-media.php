@@ -174,4 +174,28 @@ return [
 		'max_rate_limit_wait_minutes' => 360,
 	],
 
+	/*
+	|--------------------------------------------------------------------------
+	| Metrics
+	|--------------------------------------------------------------------------
+	|
+	| social-media:sync-metrics copies follower counts and post engagement
+	| into the package's tables, so pages never call a network. Schedule it
+	| hourly. Nothing is synced while the publishing gate is closed.
+	|
+	| window_days:    how many days after publishing a post's totals keep
+	|                 being synced. Older posts keep their last totals.
+	| jitter_seconds: the most an account's sync is delayed by, so accounts
+	|                 don't all call their networks at once. At most 3000.
+	| batch_size:     posts asked about in one fetchPostMetrics() call. The
+	|                 network client splits them further where it needs to.
+	|
+	*/
+
+	'metrics' => [
+		'window_days'    => 30,
+		'jitter_seconds' => 900,
+		'batch_size'     => 100,
+	],
+
 ];

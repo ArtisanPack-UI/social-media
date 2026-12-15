@@ -237,6 +237,18 @@ class SocialAccount extends Model
 	}
 
 	/**
+	 * Gets the account's daily metric snapshots, oldest first.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return HasMany<SocialAccountMetric, $this> The snapshots.
+	 */
+	public function metrics(): HasMany
+	{
+		return $this->hasMany( SocialAccountMetric::class, 'social_account_id' )->orderBy( 'date' );
+	}
+
+	/**
 	 * Checks whether the account has credentials the package can read.
 	 *
 	 * False when the payload can't be decrypted, for example after an `APP_KEY`
