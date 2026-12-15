@@ -179,8 +179,8 @@ class SocialAccount extends Model
 			[
 				'handle'           => $connection->handle,
 				'display_name'     => $connection->displayName,
-				'avatar_url'       => $connection->avatarUrl,
-				'profile_url'      => $connection->profileUrl,
+				'avatar_url'       => static::webUrl( $connection->avatarUrl ),
+				'profile_url'      => static::webUrl( $connection->profileUrl ),
 				'instance_url'     => $connection->instanceUrl,
 				'auth'             => $connection->auth,
 				'metadata'         => $connection->metadata,
@@ -194,6 +194,34 @@ class SocialAccount extends Model
 		Event::dispatch( new AccountConnected( $account, ! $account->wasRecentlyCreated ) );
 
 		return $account;
+	}
+
+	/**
+	 * Keeps a URL a network reported for the account only when it's an http(s) URL.
+	 *
+	 * Hosts render `avatar_url` and `profile_url` as links and images, and a
+	 * self-hosted server can report anything, such as a `javascript:` URL.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string|null  $url  The URL.
+	 *
+	 * @return string|null The URL, or null when it isn't an absolute http(s) URL.
+	 */
+	public static function webUrl( ?string $url ): ?string
+	{
+		if ( null === $url ) {
+			return null;
+		}
+
+		$scheme = parse_url( $url, PHP_URL_SCHEME );
+		$host   = parse_url( $url, PHP_URL_HOST );
+
+		if ( ! is_string( $scheme ) || ! in_array( strtolower( $scheme ), [ 'http', 'https' ], true ) || ! is_string( $host ) || '' === $host ) {
+			return null;
+		}
+
+		return $url;
 	}
 
 	/**

@@ -226,6 +226,30 @@ class TargetSender
 				return;
 			}
 
+			if ( ! $refreshed && $this->credentials->needsRefresh( $account ) ) {
+				$refreshed = true;
+				$outcome   = $this->refreshCredentials( $target, $segment, $account, $client, $resend );
+
+				if ( $outcome instanceof AuthenticationException ) {
+					$this->credentials->markReconnectRequired( $account, $outcome->getMessage() );
+					$this->fail( $target, $segment, TargetErrorKind::Authentication, $outcome->getMessage(), $resend );
+
+					return;
+				}
+
+				if ( $outcome instanceof RejectedException ) {
+					$this->fail( $target, $segment, TargetErrorKind::Rejected, $outcome->getMessage(), $resend );
+
+					return;
+				}
+
+				if ( false === $outcome ) {
+					return;
+				}
+
+				$client = $driver->client( $account );
+			}
+
 			if ( $resend ) {
 				if ( ! $this->covered( $client, $segment ) ) {
 					$this->publisher->failTarget( $target, TargetErrorKind::Ambiguous, static::mayHavePostedMessage(), $segment );
@@ -243,29 +267,21 @@ class TargetSender
 
 				if ( ! $refreshed ) {
 					$refreshed = true;
+					$outcome   = $this->refreshCredentials( $target, $segment, $account, $client, $resend );
 
-					try {
-						$this->credentials->refresh( $account, $client );
+					if ( false === $outcome ) {
+						return;
+					}
+
+					if ( true === $outcome ) {
 						$client = $driver->client( $account );
 						$index--;
 
 						continue;
-					} catch ( PublishingGateClosedException $closed ) {
-						$this->fail( $target, $segment, TargetErrorKind::Rejected, $closed->getMessage(), $resend );
+					}
 
-						return;
-					} catch ( AuthenticationException $refreshFailure ) {
-						$exception = $refreshFailure;
-					} catch ( RateLimitedException $refreshFailure ) {
-						$this->waitOrFail( $target, $segment, $refreshFailure, $resend );
-
-						return;
-					} catch ( RejectedException $refreshFailure ) {
-						if ( $refreshFailure->retryable ) {
-							$this->retryOrFail( $target, $segment, TargetErrorKind::Rejected, $refreshFailure->getMessage(), true, $resend );
-
-							return;
-						}
+					if ( $outcome instanceof AuthenticationException ) {
+						$exception = $outcome;
 					}
 				}
 
@@ -294,6 +310,46 @@ class TargetSender
 		}
 
 		$this->publisher->completeTarget( $target );
+	}
+
+	/**
+	 * Refreshes the account's credentials for a claimed target, settling the target when the refresh can't go ahead.
+	 *
+	 * A closed gate fails the target, and a rate limit or a retryable refusal
+	 * returns it to `pending` for a later attempt. A refused refresh and a
+	 * non-retryable refusal are returned for the caller to settle.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget   $target   The claimed target.
+	 * @param  SocialPostSegment  $segment  The segment about to be sent.
+	 * @param  SocialAccount      $account  Its account.
+	 * @param  NetworkClient      $client   A client bound to the account.
+	 * @param  bool               $resend   Whether the segment's earlier send may have landed.
+	 *
+	 * @return AuthenticationException|bool|RejectedException `true` when refreshed, `false` when the target was settled here, or the refusal.
+	 */
+	protected function refreshCredentials( SocialPostTarget $target, SocialPostSegment $segment, SocialAccount $account, NetworkClient $client, bool $resend ): AuthenticationException|RejectedException|bool
+	{
+		try {
+			$this->credentials->refresh( $account, $client );
+
+			return true;
+		} catch ( PublishingGateClosedException $closed ) {
+			$this->fail( $target, $segment, TargetErrorKind::Rejected, $closed->getMessage(), $resend );
+		} catch ( AuthenticationException $refused ) {
+			return $refused;
+		} catch ( RateLimitedException $limited ) {
+			$this->waitOrFail( $target, $segment, $limited, $resend );
+		} catch ( RejectedException $rejected ) {
+			if ( ! $rejected->retryable ) {
+				return $rejected;
+			}
+
+			$this->retryOrFail( $target, $segment, TargetErrorKind::Rejected, $rejected->getMessage(), true, $resend );
+		}
+
+		return false;
 	}
 
 	/**
@@ -545,11 +601,9 @@ class TargetSender
 		}
 
 		if ( ! $account->hasCredentials() ) {
-			$message = __( 'The account\'s stored credentials can\'t be read, usually because the app key changed. Reconnect the account.' );
+			$this->credentials->markUnreadable( $account );
 
-			$this->credentials->markReconnectRequired( $account, $message );
-
-			return [ TargetErrorKind::Authentication, $message ];
+			return [ TargetErrorKind::Authentication, AccountCredentials::unreadableMessage() ];
 		}
 
 		return null;

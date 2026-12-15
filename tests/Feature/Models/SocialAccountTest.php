@@ -65,6 +65,14 @@ it( 'creates an account from a connection and fires AccountConnected', function 
 	Event::assertDispatched( AccountConnected::class, fn ( AccountConnected $event ): bool => $event->account->is( $account ) && false === $event->reconnected );
 } );
 
+it( 'drops avatar and profile URLs that aren\'t http(s)', function ( string $url ): void {
+	$account = SocialAccount::connect( fakeConnection( [ 'avatarUrl' => $url, 'profileUrl' => $url ] ) );
+
+	expect( $account->fresh() )
+		->avatar_url->toBeNull()
+		->profile_url->toBeNull();
+} )->with( [ 'javascript:alert(1)', 'data:image/png;base64,AAAA', '//social.example/@jacob', 'social.example/@jacob', 'https://' ] );
+
 it( 'updates the existing account when the same one connects again', function (): void {
 	Event::fake( [ AccountConnected::class ] );
 

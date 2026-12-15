@@ -16,6 +16,7 @@ declare( strict_types=1 );
 namespace ArtisanPackUI\SocialMedia;
 
 use ArtisanPackUI\SocialMedia\Console\Commands\PublishDueCommand;
+use ArtisanPackUI\SocialMedia\Console\Commands\RefreshAccountsCommand;
 use ArtisanPackUI\SocialMedia\Contracts\PublishingGate;
 use ArtisanPackUI\SocialMedia\Media\MediaResolvers;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\SystemTxtResolver;
@@ -81,6 +82,7 @@ class SocialMediaServiceProvider extends ServiceProvider
 		if ( $this->app->runningInConsole() ) {
 			$this->commands( [
 				PublishDueCommand::class,
+				RefreshAccountsCommand::class,
 			] );
 
 			$this->publishes( [

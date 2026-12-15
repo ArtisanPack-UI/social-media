@@ -8,6 +8,7 @@ use ArtisanPackUI\SocialMedia\Enums\PostStatus;
 use ArtisanPackUI\SocialMedia\Enums\SegmentStatus;
 use ArtisanPackUI\SocialMedia\Enums\TargetErrorKind;
 use ArtisanPackUI\SocialMedia\Enums\TargetStatus;
+use ArtisanPackUI\SocialMedia\Events\AccountReconnectRequired;
 use ArtisanPackUI\SocialMedia\Events\SegmentPublished;
 use ArtisanPackUI\SocialMedia\Events\TargetFailed;
 use ArtisanPackUI\SocialMedia\Events\TargetSkipped;
@@ -571,6 +572,71 @@ it( 'waits out a rate-limited refresh without counting the attempt', function ()
 		->and( $target->account->status )->toBe( AccountStatus::Connected );
 
 	Bus::assertDispatched( PublishToTarget::class, static fn ( PublishToTarget $job ): bool => ! $job->countAttempt && $retryAt->equalTo( $job->delay ) );
+} );
+
+it( 'refreshes credentials about to expire before it sends', function (): void {
+	$target = publishingTarget();
+	$target->account->forceFill( [ 'auth' => new FakeAuthPayload( 'old-access', 'old-refresh', 'expiring', CarbonImmutable::now( 'UTC' )->addMinutes( 3 ) ) ] )->save();
+
+	$target = runTarget( $target );
+
+	expect( $target->status )->toBe( TargetStatus::Published )
+		->and( $target->account->auth->accessToken )->not->toBe( 'old-access' )
+		->and( array_column( $this->fake->calls(), 'operation' ) )->toBe( [ FakeSocialNetwork::REFRESH_AUTH, FakeSocialNetwork::PUBLISH ] );
+} );
+
+it( 'fails the target and asks for a reconnect when the refresh before a send is refused', function (): void {
+	Event::fake( [ AccountReconnectRequired::class ] );
+
+	$target = publishingTarget();
+	$target->account->forceFill( [ 'auth' => new FakeAuthPayload( 'old-access', 'old-refresh', 'expiring', CarbonImmutable::now( 'UTC' )->subMinute() ) ] )->save();
+	$this->fake->failOn( FakeSocialNetwork::REFRESH_AUTH, FakeFailure::authentication( 'The grant has expired.' ) );
+
+	$target = runTarget( $target );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Authentication )
+		->error->toBe( 'The grant has expired.' );
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Failed ] );
+	expect( $target->account )
+		->status->toBe( AccountStatus::ReconnectRequired )
+		->status_message->toBe( 'The grant has expired.' );
+
+	$this->fake->assertNothingPosted();
+	Event::assertDispatchedTimes( AccountReconnectRequired::class, 1 );
+	Bus::assertNotDispatched( PublishToTarget::class );
+} );
+
+it( 'fails the target without a reconnect when the refresh before a send is rejected for good', function (): void {
+	$target = publishingTarget();
+	$target->account->forceFill( [ 'auth' => new FakeAuthPayload( 'old-access', 'old-refresh', 'expiring', CarbonImmutable::now( 'UTC' )->subMinute() ) ] )->save();
+	$this->fake->failOn( FakeSocialNetwork::REFRESH_AUTH, FakeFailure::rejected( 'The app was suspended.' ) );
+
+	$target = runTarget( $target );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Rejected )
+		->error->toBe( 'The app was suspended.' );
+	expect( $target->account->status )->toBe( AccountStatus::Connected );
+
+	$this->fake->assertNothingPosted();
+} );
+
+it( 'retries later when the refresh before a send fails for a passing reason', function (): void {
+	$target = publishingTarget();
+	$target->account->forceFill( [ 'auth' => new FakeAuthPayload( 'old-access', 'old-refresh', 'expiring', CarbonImmutable::now( 'UTC' )->subMinute() ) ] )->save();
+	$this->fake->failOn( FakeSocialNetwork::REFRESH_AUTH, FakeFailure::rejected( 'Connection refused.', retryable: true, httpStatus: null ) );
+
+	$target = runTarget( $target );
+
+	expect( $target->status )->toBe( TargetStatus::Pending )
+		->and( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Pending ] )
+		->and( $target->account->status )->toBe( AccountStatus::Connected );
+
+	$this->fake->assertNothingPosted();
+	Bus::assertDispatched( PublishToTarget::class );
 } );
 
 it( 'writes refreshed credentials to every account that shares the grant', function (): void {
