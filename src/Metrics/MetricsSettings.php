@@ -42,6 +42,24 @@ class MetricsSettings
 	public const MAX_BATCH_SIZE = 500;
 
 	/**
+	 * The most rows one prune statement deletes.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var int
+	 */
+	public const MAX_PRUNE_CHUNK_SIZE = 10000;
+
+	/**
+	 * The longest retention, in days: a hundred years.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var int
+	 */
+	public const MAX_RETENTION_DAYS = 36500;
+
+	/**
 	 * Gets how many days after publishing a target's metrics keep being synced.
 	 *
 	 * @since 1.0.0
@@ -75,6 +93,74 @@ class MetricsSettings
 	public function batchSize(): int
 	{
 		return min( static::MAX_BATCH_SIZE, max( 1, $this->integer( 'batch_size', 100 ) ) );
+	}
+
+	/**
+	 * Gets how many days of daily follower snapshots are kept.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return int|null Days, from 1 to MAX_RETENTION_DAYS, or null to keep them forever.
+	 */
+	public function accountRetentionDays(): ?int
+	{
+		return $this->retentionDays( 'account_retention_days', 730 );
+	}
+
+	/**
+	 * Gets how many days a post's totals are kept after their last sync.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return int|null Days, from 1 to MAX_RETENTION_DAYS, or null to keep them forever.
+	 */
+	public function targetRetentionDays(): ?int
+	{
+		return $this->retentionDays( 'target_retention_days', 365 );
+	}
+
+	/**
+	 * Gets the most rows one prune statement deletes.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return int The chunk size, from 1 to MAX_PRUNE_CHUNK_SIZE.
+	 */
+	public function pruneChunkSize(): int
+	{
+		return min( static::MAX_PRUNE_CHUNK_SIZE, max( 1, $this->integer( 'prune_chunk_size', 1000 ) ) );
+	}
+
+	/**
+	 * Reads a retention setting.
+	 *
+	 * Null keeps the rows forever. Any other value that isn't a whole number
+	 * of days of at least 1 falls back to the default, so an invalid value
+	 * never deletes more than the default would. Longer retentions are cut
+	 * to MAX_RETENTION_DAYS.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string  $key      The key under `social-media.metrics`.
+	 * @param  int     $default  The days when the value is invalid.
+	 *
+	 * @return int|null The days, from 1 to MAX_RETENTION_DAYS, or null to keep the rows forever.
+	 */
+	protected function retentionDays( string $key, int $default ): ?int
+	{
+		$value = config( 'social-media.metrics.' . $key, $default );
+
+		if ( null === $value ) {
+			return null;
+		}
+
+		$days = is_bool( $value ) ? false : filter_var( $value, FILTER_VALIDATE_INT );
+
+		if ( false === $days || $days < 1 ) {
+			return $default;
+		}
+
+		return min( static::MAX_RETENTION_DAYS, $days );
 	}
 
 	/**
