@@ -13,6 +13,7 @@ declare( strict_types=1 );
 
 namespace ArtisanPackUI\SocialMedia\Networks\Capabilities;
 
+use ArtisanPackUI\SocialMedia\Media\TargetMediaPreparer;
 use ArtisanPackUI\SocialMedia\Models\SocialPostSegment;
 use ArtisanPackUI\SocialMedia\Models\SocialPostTarget;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\InvalidNetworkDriverException;
@@ -25,8 +26,9 @@ use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
  *
  * Runs at compose time, on content that may not be saved yet, and again at
  * send time on the saved target. Media is checked as far as it can be without
- * the files: the item count, the kind and the segment's own alt text. The
- * media resolver and image preparer add the checks that need the files.
+ * the files: the item count, the kind and the segment's own alt text.
+ * validateMedia() adds the checks that need the files, through the media
+ * resolver and the image preparer.
  *
  * @package    ArtisanPack_UI
  * @subpackage SocialMedia
@@ -49,9 +51,10 @@ class ContentValidator
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param  NetworkRegistry  $networks  The registry the target's driver comes from.
+	 * @param  NetworkRegistry           $networks  The registry the target's driver comes from.
+	 * @param  TargetMediaPreparer|null  $media     Resolves and prepares images for validateMedia(). Null makes one from the container.
 	 */
-	public function __construct( protected NetworkRegistry $networks )
+	public function __construct( protected NetworkRegistry $networks, protected ?TargetMediaPreparer $media = null )
 	{
 	}
 
@@ -98,6 +101,32 @@ class ContentValidator
 	public function validate( NetworkCapabilities $capabilities, array $segments, bool $hasLink = false ): array
 	{
 		return $this->check( $capabilities, array_values( array_map( [ $this, 'normalizeSegment' ], $segments ) ), $hasLink );
+	}
+
+	/**
+	 * Checks that every image in a target's content can be resolved and brought under the network's limits.
+	 *
+	 * This reads the files, so it's slower than validate(): run it when the
+	 * composer saves or schedules, not on every keystroke. It reports
+	 * `media_resolver_missing`, `media_not_found`, `media_type_unsupported`,
+	 * `media_too_large`, and problems with the resolver's default alt text.
+	 * Items that aren't images are left to validate().
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  NetworkCapabilities                                                       $capabilities  The network's capabilities.
+	 * @param  list<array{body: string, media?: list<array<string, mixed>>|null}|string>  $segments      Each segment's body, or its body and media, in order.
+	 *
+	 * @return list<Violation> The violations. Segments are numbered by their order in the list.
+	 */
+	public function validateMedia( NetworkCapabilities $capabilities, array $segments ): array
+	{
+		$media = array_map(
+			fn ( mixed $segment ): array => $this->normalizeSegment( $segment )['media'],
+			array_values( $segments ),
+		);
+
+		return ( $this->media ?? app( TargetMediaPreparer::class ) )->validate( $capabilities, $media );
 	}
 
 	/**

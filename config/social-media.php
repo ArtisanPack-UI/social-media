@@ -3,8 +3,6 @@
 /**
  * Social media package configuration.
  *
- * Later issues add their own keys here (media).
- *
  * @package    ArtisanPack_UI
  * @subpackage SocialMedia
  *
@@ -75,6 +73,26 @@ return [
 	*/
 
 	'publishing_gate' => null,
+
+	/*
+	|--------------------------------------------------------------------------
+	| Media
+	|--------------------------------------------------------------------------
+	|
+	| resolver: the class that turns a segment's media id into a local file,
+	|           implementing ArtisanPackUI\SocialMedia\Contracts\MediaResolver.
+	|           A class string, so config:cache keeps working. A closure can be
+	|           registered at runtime with SocialMedia::resolveMediaUsing().
+	|           With neither, a target with images fails validation.
+	|
+	| Images are brought under each network's size limits before upload, with
+	| Imagick when it's installed, else GD.
+	|
+	*/
+
+	'media' => [
+		'resolver' => null,
+	],
 
 	/*
 	|--------------------------------------------------------------------------

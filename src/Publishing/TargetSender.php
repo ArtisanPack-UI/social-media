@@ -23,16 +23,22 @@ use ArtisanPackUI\SocialMedia\Enums\TargetStatus;
 use ArtisanPackUI\SocialMedia\Exceptions\IllegalTransitionException;
 use ArtisanPackUI\SocialMedia\Exceptions\PublishingGateClosedException;
 use ArtisanPackUI\SocialMedia\Jobs\PublishToTarget;
+use ArtisanPackUI\SocialMedia\Media\MediaPreparationException;
+use ArtisanPackUI\SocialMedia\Media\PreparedTargetMedia;
+use ArtisanPackUI\SocialMedia\Media\TargetMediaPreparer;
 use ArtisanPackUI\SocialMedia\Models\SocialAccount;
 use ArtisanPackUI\SocialMedia\Models\SocialPostSegment;
 use ArtisanPackUI\SocialMedia\Models\SocialPostTarget;
 use ArtisanPackUI\SocialMedia\Networks\Capabilities\ContentValidator;
+use ArtisanPackUI\SocialMedia\Networks\Capabilities\Feature;
+use ArtisanPackUI\SocialMedia\Networks\Capabilities\LinkBehavior;
 use ArtisanPackUI\SocialMedia\Networks\Capabilities\Violation;
 use ArtisanPackUI\SocialMedia\Networks\Contracts\NetworkClient;
 use ArtisanPackUI\SocialMedia\Networks\Contracts\NetworkDriver;
 use ArtisanPackUI\SocialMedia\Networks\Contracts\SupportsThreads;
 use ArtisanPackUI\SocialMedia\Networks\Data\LinkCard;
 use ArtisanPackUI\SocialMedia\Networks\Data\PostReference;
+use ArtisanPackUI\SocialMedia\Networks\Data\PreparedMedia;
 use ArtisanPackUI\SocialMedia\Networks\Data\PublishedPost;
 use ArtisanPackUI\SocialMedia\Networks\Data\PublishRequest;
 use ArtisanPackUI\SocialMedia\Networks\Data\ReplyContext;
@@ -42,6 +48,7 @@ use ArtisanPackUI\SocialMedia\Networks\Exceptions\InvalidNetworkDriverException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RateLimitedException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RejectedException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\UnknownNetworkException;
+use ArtisanPackUI\SocialMedia\Networks\NetworkCapabilities;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
@@ -52,10 +59,12 @@ use Illuminate\Support\Facades\Bus;
  * Sends one target's segments in order, applying the failure handling in decision record 0003.
  *
  * Before the claim, a target that no longer fits its network is `skipped`,
- * never truncated. After it, each segment is checked against the publishing
- * gate and the account, then sent: segment 0 as a post with the link card,
+ * never truncated, and so is one whose images can't be resolved or brought
+ * under the network's limits. After the claim, each segment is checked
+ * against the publishing gate and the account, then sent: segment 0 as a post with the link card,
  * later ones as replies to the segment before. A retry resumes at the first
- * unpublished segment. A segment left `publishing` by an ambiguous attempt
+ * unpublished segment, and the prepared images' temporary files are
+ * deleted once the send is over, however it ends. A segment left `publishing` by an ambiguous attempt
  * is re-sent only while the network's idempotency guarantee covers its first
  * attempt, so a retry never double-posts.
  *
@@ -80,6 +89,7 @@ class TargetSender
 	 * @param  ContentValidator    $validator    Checks the content against the network's capabilities.
 	 * @param  PublishingGate      $gate         The host's publishing gate.
 	 * @param  AccountCredentials  $credentials  Refreshes credentials and flags accounts that need reconnecting.
+	 * @param  TargetMediaPreparer  $media        Resolves the segments' images and brings them under the network's limits.
 	 */
 	public function __construct(
 		protected SocialPublisher $publisher,
@@ -87,6 +97,7 @@ class TargetSender
 		protected ContentValidator $validator,
 		protected PublishingGate $gate,
 		protected AccountCredentials $credentials,
+		protected TargetMediaPreparer $media,
 	) {
 	}
 
@@ -136,11 +147,23 @@ class TargetSender
 			return;
 		}
 
-		if ( ! $this->publisher->claimTarget( $target, $countAttempt ) ) {
+		try {
+			$media = $this->prepareMedia( $target, $driver->capabilities( $account ), $segments );
+		} catch ( MediaPreparationException $exception ) {
+			$this->skip( $target, $exception->getMessage() );
+
 			return;
 		}
 
-		$this->sendSegments( $target, $account, $driver, $client, $target->segments()->get() );
+		try {
+			if ( ! $this->publisher->claimTarget( $target, $countAttempt ) ) {
+				return;
+			}
+
+			$this->sendSegments( $target, $account, $driver, $client, $target->segments()->get(), $media );
+		} finally {
+			$media->cleanup();
+		}
 	}
 
 	/**
@@ -170,10 +193,11 @@ class TargetSender
 	 * @param  NetworkDriver                             $driver    The account's network driver.
 	 * @param  NetworkClient                             $client    A client bound to the account.
 	 * @param  Collection<int, SocialPostSegment>        $segments  The segments, in position order.
+	 * @param  PreparedTargetMedia                       $media     The unpublished segments' images and the link-card thumbnail.
 	 *
 	 * @return void
 	 */
-	protected function sendSegments( SocialPostTarget $target, SocialAccount $account, NetworkDriver $driver, NetworkClient $client, Collection $segments ): void
+	protected function sendSegments( SocialPostTarget $target, SocialAccount $account, NetworkDriver $driver, NetworkClient $client, Collection $segments, PreparedTargetMedia $media ): void
 	{
 		/** @var array<int, PostReference> $references */
 		$references = [];
@@ -213,7 +237,7 @@ class TargetSender
 			}
 
 			try {
-				$published = $this->publish( $client, $this->request( $target, $segment, $index ), $references, $account->network );
+				$published = $this->publish( $client, $this->request( $target, $segment, $index, $media ), $references, $account->network );
 			} catch ( AuthenticationException $exception ) {
 				$this->rejected( $segment, $resend );
 
@@ -326,35 +350,101 @@ class TargetSender
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param  SocialPostTarget   $target   The target.
-	 * @param  SocialPostSegment  $segment  The segment.
-	 * @param  int                $index    Its 0-based place in the thread.
+	 * @param  SocialPostTarget     $target   The target.
+	 * @param  SocialPostSegment    $segment  The segment.
+	 * @param  int                  $index    Its 0-based place in the thread.
+	 * @param  PreparedTargetMedia  $media    The prepared images.
 	 *
 	 * @return PublishRequest The request.
 	 */
-	protected function request( SocialPostTarget $target, SocialPostSegment $segment, int $index ): PublishRequest
+	protected function request( SocialPostTarget $target, SocialPostSegment $segment, int $index, PreparedTargetMedia $media ): PublishRequest
 	{
 		return new PublishRequest(
 			idempotencyKey: $segment->idempotency_key,
 			body: $segment->body,
-			media: [],
-			link: 0 === $index ? $this->linkCard( $target ) : null,
+			media: $media->for( $segment->getKey() ),
+			link: 0 === $index ? $this->linkCard( $target, $media->thumbnail() ) : null,
 			position: $index,
 		);
 	}
 
 	/**
-	 * Builds the target's link card from its link and preview.
+	 * Resolves and prepares the images of the segments still to send, and the link-card thumbnail.
 	 *
-	 * The preview image arrives with the media resolver (#13).
+	 * The thumbnail is prepared only for a network that takes a card from the
+	 * package, when segment 0 is still to send, and not when the card would be
+	 * dropped for the images beside it. A thumbnail that can't be used is left
+	 * off the card rather than skipping the target.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param  SocialPostTarget  $target  The target.
+	 * @param  SocialPostTarget                    $target        The target.
+	 * @param  NetworkCapabilities                 $capabilities  The account's capabilities.
+	 * @param  Collection<int, SocialPostSegment>  $segments      The segments, in position order.
+	 *
+	 * @throws MediaPreparationException When an image can't be used, so the target is skipped.
+	 *
+	 * @return PreparedTargetMedia The prepared images.
+	 */
+	protected function prepareMedia( SocialPostTarget $target, NetworkCapabilities $capabilities, Collection $segments ): PreparedTargetMedia
+	{
+		$pending = $segments->reject( static fn ( SocialPostSegment $segment ): bool => SegmentStatus::Published === $segment->status );
+		$media   = [];
+
+		foreach ( $pending as $segment ) {
+			$items = $segment->media ?? [];
+
+			if ( [] !== $items ) {
+				$media[ $segment->getKey() ] = [ 'position' => $segment->position, 'media' => array_values( $items ) ];
+			}
+		}
+
+		$first = $segments->first();
+
+		return $this->media->prepare( $capabilities, $media, null !== $first && $pending->contains( $first ) ? $this->thumbnailMediaId( $target, $capabilities, $first ) : null );
+	}
+
+	/**
+	 * Gets the media id of the link card's image, when a thumbnail should be sent.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget     $target        The target.
+	 * @param  NetworkCapabilities  $capabilities  The account's capabilities.
+	 * @param  SocialPostSegment    $first         Segment 0, which carries the card.
+	 *
+	 * @return string|null The media id, or null.
+	 */
+	protected function thumbnailMediaId( SocialPostTarget $target, NetworkCapabilities $capabilities, SocialPostSegment $first ): ?string
+	{
+		if ( LinkBehavior::Card !== $capabilities->link || null === $target->link || '' === $target->link ) {
+			return null;
+		}
+
+		if ( [] !== ( $first->media ?? [] ) && ! $capabilities->supports( Feature::LINK_CARD_WITH_MEDIA ) ) {
+			return null;
+		}
+
+		$mediaId = ( $target->link_preview ?? [] )['image_media_id'] ?? null;
+
+		if ( is_int( $mediaId ) ) {
+			return (string) $mediaId;
+		}
+
+		return is_string( $mediaId ) && '' !== $mediaId ? $mediaId : null;
+	}
+
+	/**
+	 * Builds the target's link card from its link and preview.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget    $target     The target.
+	 * @param  PreparedMedia|null  $thumbnail  The prepared preview image, if any.
 	 *
 	 * @return LinkCard|null The card, or null when the target has no link.
 	 */
-	protected function linkCard( SocialPostTarget $target ): ?LinkCard
+	protected function linkCard( SocialPostTarget $target, ?PreparedMedia $thumbnail = null ): ?LinkCard
 	{
 		if ( null === $target->link || '' === $target->link ) {
 			return null;
@@ -368,6 +458,7 @@ class TargetSender
 			url: $target->link,
 			title: is_string( $title ) ? $title : null,
 			description: is_string( $description ) ? $description : null,
+			thumbnail: $thumbnail,
 		);
 	}
 
@@ -418,10 +509,6 @@ class TargetSender
 
 		if ( $segments->count() > 1 && ! $client instanceof SupportsThreads ) {
 			return Violation::make( Violation::THREAD_UNSUPPORTED )->message;
-		}
-
-		if ( $segments->contains( static fn ( SocialPostSegment $segment ): bool => [] !== ( $segment->media ?? [] ) ) ) {
-			return __( 'The post has images, but no media resolver is configured. Set :key.', [ 'key' => 'social-media.media.resolver' ] );
 		}
 
 		return null;
