@@ -117,6 +117,17 @@ describe( 'account summaries', function (): void {
 			->growth->toBe( -5 );
 	} );
 
+	it( 'reports no growth for a one-day period with a single snapshot', function (): void {
+		$account = SocialAccount::factory()->create();
+
+		( $this->snapshot )( $account, '2026-12-05', 100 );
+
+		expect( ( $this->metrics )()->accountSummaries( Period::between( '2026-12-05', '2026-12-05' ) )[0] )
+			->followers->toBe( 100 )
+			->followersAtStart->toBe( 100 )
+			->growth->toBe( 0 );
+	} );
+
 	it( 'skips snapshots whose network didn\'t report followers', function (): void {
 		$account = SocialAccount::factory()->create();
 
@@ -295,23 +306,30 @@ describe( 'top posts', function (): void {
 		expect( ( $this->metrics )()->topPosts( $this->period )[0]->url )->toBeNull();
 	} );
 
-	it( 'leaves out a target whose metrics are pruned between the ranking and loading them', function (): void {
+	it( 'returns the totals it ranked by, even when a sync or prune changes them before the posts load', function (): void {
 		$account = SocialAccount::factory()->create();
-		$kept    = ( $this->publish )( $account, '2026-12-05 10:00:00', 5 );
-		$pruned  = ( $this->publish )( $account, '2026-12-06 10:00:00', 9 );
+		$first   = ( $this->publish )( $account, '2026-12-05 10:00:00', 10 );
+		$second  = ( $this->publish )( $account, '2026-12-06 10:00:00', 9 );
 		$done    = false;
 
-		DB::listen( function ( $query ) use ( &$done, $pruned ): void {
-			if ( ! $done && str_contains( $query->sql, 'order by' ) && str_contains( $query->sql, 'engagement' ) ) {
+		DB::listen( function ( $query ) use ( &$done, $first, $second ): void {
+			if ( ! $done && str_contains( $query->sql, 'engagement' ) && str_contains( $query->sql, 'order by' ) ) {
 				$done = true;
-				SocialTargetMetric::query()->where( 'social_post_target_id', $pruned->id )->delete();
+				SocialTargetMetric::query()->where( 'social_post_target_id', $second->id )->update( [ 'likes' => 20, 'engagement' => 20 ] );
+				SocialTargetMetric::query()->where( 'social_post_target_id', $first->id )->delete();
 			}
 		} );
 
-		$ranked = array_map( static fn ( TopPost $post ): int => $post->target->id, ( $this->metrics )()->topPosts( $this->period ) );
+		$top = ( $this->metrics )()->topPosts( $this->period );
 
 		expect( $done )->toBeTrue()
-			->and( $ranked )->toBe( [ $kept->id ] );
+			->and( array_map( static fn ( TopPost $post ): array => [ $post->target->id, $post->engagement, $post->metric->likes ], $top ) )
+			->toBe( [ [ $first->id, 10, 10 ], [ $second->id, 9, 9 ] ] )
+			->and( $top[0]->target->metric )->toBe( $top[0]->metric )
+			->and( $top[0]->metric->exists )->toBeTrue()
+			->and( $top[0]->target->getAttributes() )->not->toHaveKey( 'ranked_metric__engagement' )
+			->and( $top[0]->target->isDirty() )->toBeFalse()
+			->and( $top[0]->metric->synced_at )->toBeInstanceOf( CarbonImmutable::class );
 	} );
 
 	it( 'returns at most the limit, kept between 1 and the maximum', function (): void {
@@ -465,9 +483,9 @@ describe( 'at realistic volumes', function (): void {
 			return count( $this->queries );
 		};
 
-		expect( $run( fn () => ( $this->metrics )()->accountSummaries( $period ) ) )->toBe( 5 )
+		expect( $run( fn () => ( $this->metrics )()->accountSummaries( $period ) ) )->toBe( 3 )
 			->and( $run( fn () => ( $this->metrics )()->followerSeries( $period ) ) )->toBe( 2 )
-			->and( $run( fn () => ( $this->metrics )()->topPosts( $period ) ) )->toBe( 6 )
+			->and( $run( fn () => ( $this->metrics )()->topPosts( $period ) ) )->toBe( 5 )
 			->and( $run( fn () => ( $this->metrics )()->upcomingPosts() ) )->toBe( 4 );
 	} );
 
@@ -488,7 +506,9 @@ describe( 'at realistic volumes', function (): void {
 			->and( $top[0]->engagement )->toBe( (int) SocialTargetMetric::query()
 				->whereIn( 'social_post_target_id', SocialPostTarget::query()->where( 'published_at', '>=', $period->startsAt() )->select( 'id' ) )
 				->max( 'engagement' ) )
-			->and( ( $this->metrics )()->upcomingPosts( 100 ) )->toHaveCount( 30 );
+			->and( ( $this->metrics )()->upcomingPosts( 100 ) )->toHaveCount( 30 )
+			->and( $inPeriod )->toBeGreaterThan( MetricsAggregator::MAX_LIMIT )
+			->and( ( $this->metrics )()->topPosts( $period, 10_000 ) )->toHaveCount( MetricsAggregator::MAX_LIMIT );
 	} );
 
 	it( 'serves every query of the metric, target and post tables from an index', function (): void {

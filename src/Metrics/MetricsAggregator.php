@@ -21,7 +21,9 @@ use ArtisanPackUI\SocialMedia\Models\SocialAccount;
 use ArtisanPackUI\SocialMedia\Models\SocialAccountMetric;
 use ArtisanPackUI\SocialMedia\Models\SocialPost;
 use ArtisanPackUI\SocialMedia\Models\SocialPostTarget;
+use ArtisanPackUI\SocialMedia\Models\SocialTargetMetric;
 use Carbon\CarbonImmutable;
+use Closure;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -63,6 +65,24 @@ class MetricsAggregator
 	public const MAX_LIMIT = 100;
 
 	/**
+	 * The target metric columns topPosts() reads in its ranking query.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var list<string>
+	 */
+	protected const METRIC_COLUMNS = [ 'id', 'social_post_target_id', 'likes', 'reposts', 'replies', 'quotes', 'notes', 'engagement', 'synced_at' ];
+
+	/**
+	 * The prefix of the metric columns' aliases in the ranking query.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var string
+	 */
+	protected const METRIC_PREFIX = 'ranked_metric__';
+
+	/**
 	 * Summarizes each account over a period: its followers, their growth, and the posts it sent.
 	 *
 	 * Followers come from the latest snapshot on or before the period's last
@@ -87,22 +107,21 @@ class MetricsAggregator
 			return [];
 		}
 
-		$ids        = $models->modelKeys();
-		$latest     = $this->followersAt( $ids, 'max', null, $period->end );
-		$before     = $this->followersAt( $ids, 'max', null, $period->start->subDay() );
-		$firstIn    = $this->followersAt( $ids, 'min', $period->start, $period->end );
-		$postsSent  = $this->postsSent( $ids, $period );
-		$summaries  = [];
+		$ids       = $models->modelKeys();
+		$endpoints = $this->followerEndpoints( $ids, $period );
+		$postsSent = $this->postsSent( $ids, $period );
+		$summaries = [];
 
 		foreach ( $models as $account ) {
 			$id        = (int) $account->getKey();
-			$followers = $latest[ $id ]['followers'] ?? null;
-			$atStart   = $before[ $id ]['followers'] ?? $firstIn[ $id ]['followers'] ?? null;
+			$endpoint  = $endpoints[ $id ] ?? null;
+			$followers = $endpoint['followers'] ?? null;
+			$atStart   = $endpoint['before'] ?? $endpoint['first'] ?? null;
 
 			$summaries[] = new AccountSummary(
 				account: $account,
 				followers: $followers,
-				followersOn: $latest[ $id ]['date'] ?? null,
+				followersOn: $endpoint['date'] ?? null,
 				followersAtStart: $atStart,
 				growth: null === $followers || null === $atStart ? null : $followers - $atStart,
 				postsSent: $postsSent[ $id ] ?? 0,
@@ -158,8 +177,8 @@ class MetricsAggregator
 	 * Ranks the posts published in a period by their stored engagement.
 	 *
 	 * Only targets whose metrics have been synced are ranked. Ties go to the
-	 * most recently published. A target whose metrics are pruned between
-	 * the ranking and loading them is left out.
+	 * most recently published. The totals each entry carries are read in the
+	 * ranking query itself, so they always match the order.
 	 *
 	 * @since 1.0.0
 	 *
@@ -181,8 +200,7 @@ class MetricsAggregator
 
 		$targets = Tables::POST_TARGETS;
 		$metrics = Tables::TARGET_METRICS;
-
-		return SocialPostTarget::query()
+		$query   = SocialPostTarget::query()
 			->select( $targets . '.*' )
 			->join( $metrics, $metrics . '.social_post_target_id', '=', $targets . '.id' )
 			->whereIn( $targets . '.social_account_id', $ids )
@@ -195,12 +213,16 @@ class MetricsAggregator
 			->with( [
 				'account',
 				'post',
-				'metric',
 				'segments' => static fn ( $query ) => $query->where( 'position', 0 ),
-			] )
-			->get()
-			->filter( static fn ( SocialPostTarget $target ): bool => null !== $target->metric )
-			->map( static function ( SocialPostTarget $target ): TopPost {
+			] );
+
+		foreach ( static::METRIC_COLUMNS as $column ) {
+			$query->addSelect( sprintf( '%s.%s as %s%s', $metrics, $column, static::METRIC_PREFIX, $column ) );
+		}
+
+		return $query->get()
+			->map( function ( SocialPostTarget $target ): TopPost {
+				$metric  = $this->takeMetric( $target );
 				$segment = $target->segments->first();
 
 				return new TopPost(
@@ -208,8 +230,8 @@ class MetricsAggregator
 					account: $target->account,
 					post: $target->post,
 					segment: $segment,
-					metric: $target->metric,
-					engagement: $target->metric->engagement,
+					metric: $metric,
+					engagement: $metric->engagement,
 					url: SocialAccount::webUrl( $segment?->external_url ),
 					sourceType: $target->post->source_type,
 					sourceId: $target->post->source_id,
@@ -251,49 +273,100 @@ class MetricsAggregator
 	}
 
 	/**
-	 * Gets each account's snapshot on the latest or earliest day in a range that reports followers.
+	 * Reads each account's follower endpoints for a period in one statement.
+	 *
+	 * Of the snapshots that report followers, it finds the latest on or
+	 * before the period's last day, the latest before its first day, and the
+	 * earliest within it. One statement reads them all from the same database
+	 * state, so a sync rewriting today's row meanwhile can't make the
+	 * endpoints describe different versions of it.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param  list<int>             $ids   The account ids.
-	 * @param  string                $edge  `max` for the latest day, `min` for the earliest.
-	 * @param  CarbonImmutable|null  $from  The first day, or null for no lower bound.
-	 * @param  CarbonImmutable       $to    The last day.
+	 * @param  list<int>  $ids     The account ids.
+	 * @param  Period     $period  The UTC days.
 	 *
-	 * @return array<int, array{date: CarbonImmutable, followers: int}> The snapshots, keyed by account id.
+	 * @return array<int, array{date: CarbonImmutable|null, followers: int|null, before: int|null, first: int|null}> The endpoints, keyed by account id. Accounts without a snapshot are left out.
 	 */
-	protected function followersAt( array $ids, string $edge, ?CarbonImmutable $from, CarbonImmutable $to ): array
+	protected function followerEndpoints( array $ids, Period $period ): array
 	{
-		$table = Tables::ACCOUNT_METRICS;
-		$query = SocialAccountMetric::query()->toBase();
-		$edges = SocialAccountMetric::query()
-			->toBase()
+		$table      = Tables::ACCOUNT_METRICS;
+		$connection = ( new SocialAccountMetric() )->getConnection();
+		$date       = $connection->getQueryGrammar()->wrap( 'date' );
+		$start      = $period->start->format( UtcDate::FORMAT );
+
+		$edges = $connection->query()
+			->from( $table )
 			->select( 'social_account_id' )
-			->selectRaw( sprintf( '%s(%s) as edge_date', 'min' === $edge ? 'min' : 'max', $query->getGrammar()->wrap( 'date' ) ) )
+			->selectRaw( sprintf( 'max(%s) as latest_date', $date ) )
+			->selectRaw( sprintf( 'max(case when %1$s < ? then %1$s end) as before_date', $date ), [ $start ] )
+			->selectRaw( sprintf( 'min(case when %1$s >= ? then %1$s end) as first_date', $date ), [ $start ] )
 			->whereIn( 'social_account_id', $ids )
-			->when( null !== $from, static fn ( $builder ) => $builder->where( 'date', '>=', $from->format( UtcDate::FORMAT ) ) )
-			->where( 'date', '<=', $to->format( UtcDate::FORMAT ) )
+			->where( 'date', '<=', $period->end->format( UtcDate::FORMAT ) )
 			->whereNotNull( 'followers' )
 			->groupBy( 'social_account_id' );
 
-		$snapshots = [];
+		$join = static fn ( string $alias, string $edge ): Closure => static function ( JoinClause $join ) use ( $alias, $edge ): void {
+			$join->on( $alias . '.social_account_id', '=', 'edges.social_account_id' )
+				->on( $alias . '.date', '=', 'edges.' . $edge );
+		};
 
-		$rows = $query
-			->select( [ $table . '.social_account_id', $table . '.date', $table . '.followers' ] )
-			->joinSub( $edges, 'edges', static function ( JoinClause $join ) use ( $table ): void {
-				$join->on( $table . '.social_account_id', '=', 'edges.social_account_id' )
-					->on( $table . '.date', '=', 'edges.edge_date' );
-			} )
+		$rows = $connection->query()
+			->fromSub( $edges, 'edges' )
+			->leftJoin( $table . ' as at_end', $join( 'at_end', 'latest_date' ) )
+			->leftJoin( $table . ' as at_before', $join( 'at_before', 'before_date' ) )
+			->leftJoin( $table . ' as at_first', $join( 'at_first', 'first_date' ) )
+			->select( [
+				'edges.social_account_id',
+				'edges.latest_date',
+				'at_end.followers as end_followers',
+				'at_before.followers as before_followers',
+				'at_first.followers as first_followers',
+			] )
 			->get();
 
+		$endpoints = [];
+
 		foreach ( $rows as $row ) {
-			$snapshots[ (int) $row->social_account_id ] = [
-				'date'      => $this->day( $row->date ),
-				'followers' => (int) $row->followers,
+			$endpoints[ (int) $row->social_account_id ] = [
+				'date'      => null === $row->latest_date ? null : $this->day( $row->latest_date ),
+				'followers' => null === $row->end_followers ? null : (int) $row->end_followers,
+				'before'    => null === $row->before_followers ? null : (int) $row->before_followers,
+				'first'     => null === $row->first_followers ? null : (int) $row->first_followers,
 			];
 		}
 
-		return $snapshots;
+		return $endpoints;
+	}
+
+	/**
+	 * Moves the metric columns the ranking query selected off a target and into its `metric` relation.
+	 *
+	 * The ranking and the returned totals then come from the same statement,
+	 * so a sync or a prune running meanwhile can't make them disagree.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialPostTarget  $target  The target, with the prefixed metric columns.
+	 *
+	 * @return SocialTargetMetric The metric, also set as the target's `metric` relation.
+	 */
+	protected function takeMetric( SocialPostTarget $target ): SocialTargetMetric
+	{
+		$attributes = $target->getAttributes();
+		$values     = [];
+
+		foreach ( static::METRIC_COLUMNS as $column ) {
+			$values[ $column ] = $attributes[ static::METRIC_PREFIX . $column ] ?? null;
+			unset( $attributes[ static::METRIC_PREFIX . $column ] );
+		}
+
+		$target->setRawAttributes( $attributes )->syncOriginal();
+
+		$metric = ( new SocialTargetMetric() )->newFromBuilder( $values, $target->getConnectionName() );
+		$target->setRelation( 'metric', $metric );
+
+		return $metric;
 	}
 
 	/**
