@@ -41,7 +41,7 @@ ArtisanPackUI\SocialMedia\
     Bluesky\{BlueskyDriver, BlueskyClient, BlueskyAuth, BlueskyAuthPayload,
              BlueskyIdentity, BlueskyMediaUploader}
     Tumblr\{TumblrDriver, TumblrClient, TumblrAuth, TumblrAuthPayload,
-            TumblrAppCredentials, TumblrGrant, TumblrMediaUploader}
+            TumblrAppCredentials, TumblrGrant, TumblrApi, TumblrBlog, TumblrNpf}
   Contracts\{PublishingGate, MediaResolver}
   Support\{GateDecision, ResolvedMedia, OpenPublishingGate}
 ```
@@ -234,6 +234,17 @@ The host persists it through the package with `SocialAccount::connect( Connected
 
 Tumblr has no revoke endpoint. `TumblrAppCredentials` holds `clientId` and `clientSecret`, which the host collects in its settings.
 
+Notes from #17:
+
+- Tumblr documents no PKCE parameters, so `authorizeUrl` sends none. Disconnecting a blog doesn't revoke the grant: the user removes the app in their Tumblr settings.
+- `exchangeCode` refuses a token response without a refresh token (an `AuthenticationException` asking for `offline_access`). A missing `expires_in` is taken as 2520 seconds, the docs' example value, so `expiresAt()` is never `null` and #18 always refreshes.
+- `refresh` keeps the old refresh token when none comes back, and the old scope when none is sent.
+- Images travel in the same multipart request as the post (`json` part first, then one part per image named by its NPF `identifier`), so there's no separate uploader. `TumblrNpf` builds the content blocks. A link card becomes a `link` block with only the fields it has; a thumbnail file can't be attached, and with only a URL Tumblr fetches the OpenGraph data itself.
+- Post metrics read up to 5 pages of 20 recent posts and match them by id, then look the rest up with `?id=`. `api_key` is sent alongside the bearer token, since the docs list `/posts` as API-key authenticated.
+- Because an ambiguous Tumblr post fails for good, `TumblrApi` separates a connection that was never made (curl resolve, connect, TLS and proxy failures, and connect timeouts) from one lost after sending. The first is a retryable rejection even for a post. 503 means posting is switched off, so it's retryable and never ambiguous.
+- The credential key is `tumblr:{primary blog UUID}`, not `tumblr:{user_name}` as first planned. The user name follows the primary blog's name, which can be renamed and then taken by someone else, and `AccountCredentials::refresh()` writes a refreshed payload to every account with the key, so two logins sharing a name-based key would overwrite each other's tokens. The UUID is stored as `grant_id` and kept across refreshes.
+- The daily caps (`403` with `8023` or `8004`) reset at midnight US Eastern: the `reset_at` in the docs' `/v2/user/limits` example is 05:00 UTC.
+
 ## Encrypted auth payload
 
 `social_accounts.auth` is stored encrypted, through a custom cast (#6), as JSON. It hydrates into the driver's `AuthPayload` class:
@@ -265,7 +276,7 @@ interface AuthPayload
 |---|---|---|---|
 | Mastodon | `instance_url`, `client_id`, `client_secret`, `access_token`, `token_type`, `scope`, `created_at` | `null` | `mastodon:{instance host}:{account id}` |
 | Bluesky | `did`, `pds_url`, `app_password`, `access_jwt`, `refresh_jwt`, `access_expires_at`, `refresh_expires_at` | `access_expires_at`, read from the JWT `exp` | `bluesky:{did}` |
-| Tumblr | `client_id`, `client_secret`, `access_token`, `refresh_token`, `expires_at`, `scope`, `user_name` | `expires_at`. Access tokens last well under an hour. | `tumblr:{user_name}` |
+| Tumblr | `client_id`, `client_secret`, `access_token`, `refresh_token`, `expires_at`, `scope`, `user_name`, `token_type`, `grant_id` | `expires_at`. Access tokens last well under an hour. | `tumblr:{primary blog UUID}` (`grant_id`); `tumblr:name:{user_name}` for a login with no blogs |
 
 Non-secret facts that the UI or queries need stay in plain columns or `metadata`, not only in the payload. Examples: the DID, the PDS URL, the instance URL, cached instance limits. Some of them, such as the DID, appear in both places on purpose. The client still needs them when metadata is stale, and the copy in the payload is the one it trusts.
 
