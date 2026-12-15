@@ -3,6 +3,7 @@
 declare( strict_types=1 );
 
 use ArtisanPackUI\SocialMedia\Networks\Http\HostResolver;
+use ArtisanPackUI\SocialMedia\Networks\Http\RequestNotSentException;
 use ArtisanPackUI\SocialMedia\Networks\Http\SafeHttp;
 use ArtisanPackUI\SocialMedia\Networks\Http\SystemHostResolver;
 use ArtisanPackUI\SocialMedia\Networks\Http\UnsafeRequestException;
@@ -285,6 +286,15 @@ it( 'counts the timeout across redirects, not per hop', function (): void {
 		->toThrow( ConnectionException::class, 'timed out while following redirects' );
 
 	Http::assertSentCount( 2 );
+} );
+
+it( 'reports a deadline spent before the first hop as a request that was never sent', function (): void {
+	Http::fake();
+
+	expect( fn () => ( $this->safeHttp )()->send( 'POST', 'https://mastodon.example/', [ 'timeout' => 0.0001 ] ) )
+		->toThrow( RequestNotSentException::class, 'timed out before it was sent' );
+
+	Http::assertNothingSent();
 } );
 
 it( 'refuses every redirect when the limit is zero', function (): void {

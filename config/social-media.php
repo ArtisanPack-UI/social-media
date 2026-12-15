@@ -12,6 +12,7 @@
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyDriver;
 use ArtisanPackUI\SocialMedia\Networks\Mastodon\MastodonDriver;
 use ArtisanPackUI\SocialMedia\Networks\Network;
+use ArtisanPackUI\SocialMedia\Networks\Tumblr\TumblrDriver;
 
 return [
 
@@ -31,6 +32,7 @@ return [
 	'networks' => [
 		Network::MASTODON => MastodonDriver::class,
 		Network::BLUESKY  => BlueskyDriver::class,
+		Network::TUMBLR   => TumblrDriver::class,
 	],
 
 	/*

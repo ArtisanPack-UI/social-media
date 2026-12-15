@@ -206,6 +206,7 @@ class SafeHttp
 	 *
 	 * @throws InvalidArgumentException When an option isn't one of OPTIONS.
 	 * @throws UnsafeRequestException   When the URL, a redirect or the response is refused.
+	 * @throws RequestNotSentException  When the deadline ran out before the request was sent.
 	 * @throws ConnectionException      When the host can't be reached or the request times out.
 	 *
 	 * @return Response The response, with its body fully read.
@@ -231,6 +232,10 @@ class SafeHttp
 			$remaining = $deadline - microtime( true );
 
 			if ( $remaining < self::MIN_HOP_SECONDS ) {
+				if ( 0 === $redirects ) {
+					throw new RequestNotSentException( sprintf( 'The request to %s timed out before it was sent.', $target->host ) );
+				}
+
 				throw new ConnectionException( sprintf( 'The request to %s timed out while following redirects.', $target->host ) );
 			}
 

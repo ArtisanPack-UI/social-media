@@ -10,14 +10,16 @@ use ArtisanPackUI\SocialMedia\Networks\Exceptions\UnknownNetworkException;
 use ArtisanPackUI\SocialMedia\Networks\Mastodon\MastodonDriver;
 use ArtisanPackUI\SocialMedia\Networks\Network;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
+use ArtisanPackUI\SocialMedia\Networks\Tumblr\TumblrDriver;
 use Illuminate\Contracts\Container\Container;
 use Tests\Fixtures\ExampleNetworkDriver;
 
-it( 'ships with the Mastodon and Bluesky drivers registered', function (): void {
-	expect( config( 'social-media.networks' ) )->toBe( [ Network::MASTODON => MastodonDriver::class, Network::BLUESKY => BlueskyDriver::class ] )
-		->and( app( NetworkRegistry::class )->keys() )->toBe( [ Network::MASTODON, Network::BLUESKY ] )
+it( 'ships with the Mastodon, Bluesky and Tumblr drivers registered', function (): void {
+	expect( config( 'social-media.networks' ) )->toBe( [ Network::MASTODON => MastodonDriver::class, Network::BLUESKY => BlueskyDriver::class, Network::TUMBLR => TumblrDriver::class ] )
+		->and( app( NetworkRegistry::class )->keys() )->toBe( [ Network::MASTODON, Network::BLUESKY, Network::TUMBLR ] )
 		->and( app( NetworkRegistry::class )->driver( Network::MASTODON ) )->toBeInstanceOf( MastodonDriver::class )
-		->and( app( NetworkRegistry::class )->driver( Network::BLUESKY ) )->toBeInstanceOf( BlueskyDriver::class );
+		->and( app( NetworkRegistry::class )->driver( Network::BLUESKY ) )->toBeInstanceOf( BlueskyDriver::class )
+		->and( app( NetworkRegistry::class )->driver( Network::TUMBLR ) )->toBeInstanceOf( TumblrDriver::class );
 } );
 
 it( 'is a singleton reachable through the facade', function (): void {
@@ -65,7 +67,7 @@ it( 'registers a driver at runtime with extend()', function (): void {
 		->and( $registry->driver( 'example' ) )->toBeInstanceOf( ExampleNetworkDriver::class )
 		->and( $received )->toBe( app() )
 		->and( $registry->has( 'example' ) )->toBeTrue()
-		->and( $registry->keys() )->toBe( [ Network::MASTODON, Network::BLUESKY, 'example' ] );
+		->and( $registry->keys() )->toBe( [ Network::MASTODON, Network::BLUESKY, Network::TUMBLR, 'example' ] );
 } );
 
 it( 'lets a runtime registration replace a configured or already resolved driver', function (): void {

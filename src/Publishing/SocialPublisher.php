@@ -375,7 +375,7 @@ class SocialPublisher
 				);
 			}
 
-			return $copy->load( 'targets.segments' );
+			return $copy->load( [ 'targets' => static fn ( $query ) => $query->orderBy( 'id' ), 'targets.segments' ] );
 		} );
 	}
 
