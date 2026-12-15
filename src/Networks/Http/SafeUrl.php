@@ -28,7 +28,7 @@ final readonly class SafeUrl
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param  string       $url      The normalized URL: lowercase scheme and host, the host in ASCII.
+	 * @param  string       $url      The normalized URL: lowercase scheme and host, the host in ASCII, no fragment.
 	 * @param  string       $scheme   `https`, or `http` when private hosts are allowed.
 	 * @param  string       $host     The ASCII host, without brackets or a trailing dot.
 	 * @param  int          $port     The port, filled in from the scheme when the URL has none.

@@ -21,6 +21,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Response;
 use InvalidArgumentException;
+use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Throwable;
 
@@ -46,9 +47,13 @@ use Throwable;
  * off by default and must stay off in production.
  *
  * Requests go through Laravel's HTTP client, so `Http::fake()` works in
- * tests. Pinning needs the curl extension, which Guzzle uses when it's
- * loaded; without it the addresses are still checked, but not pinned. Pinned
- * requests bypass proxies, since a proxy would resolve the host itself.
+ * tests. Pinning needs the curl extension: without it, a URL whose host must
+ * be resolved is refused. Pinned requests bypass proxies, since a proxy would
+ * resolve the host itself.
+ *
+ * The `timeout` covers the whole call, redirects included, but PHP can't
+ * interrupt a system DNS lookup: a lookup that hangs can overrun it, and the
+ * next hop then times out instead of starting.
  *
  * @package    ArtisanPack_UI
  * @subpackage SocialMedia
@@ -68,6 +73,26 @@ class SafeHttp
 	 * @var list<string>
 	 */
 	public const OPTIONS = [ 'headers', 'query', 'json', 'form_params', 'multipart', 'body', 'timeout', 'max_bytes' ];
+
+	/**
+	 * The shortest time left, in seconds, worth starting a hop with.
+	 *
+	 * Guzzle's curl handler rounds timeouts to whole milliseconds and refuses zero.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var float
+	 */
+	private const MIN_HOP_SECONDS = 0.001;
+
+	/**
+	 * Response statuses that never carry a body, whatever their Content-Length says.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var list<int>
+	 */
+	private const BODYLESS_STATUSES = [ 204, 304 ];
 
 	/**
 	 * Response statuses that redirect.
@@ -113,7 +138,7 @@ class SafeHttp
 	 *
 	 * @throws UnsafeRequestException When the URL isn't https, is malformed, doesn't resolve or reaches a non-public address.
 	 *
-	 * @return SafeUrl The normalized URL and the address to connect to.
+	 * @return SafeUrl The normalized URL, without its fragment, and the address to connect to.
 	 */
 	public function check( string $url ): SafeUrl
 	{
@@ -146,7 +171,7 @@ class SafeHttp
 
 		$host = $this->normalizeHost( $host );
 		$port = $uri->getPort() ?? ( 'https' === $scheme ? 443 : 80 );
-		$uri  = $uri->withHost( str_contains( $host, ':' ) ? '[' . $host . ']' : $host );
+		$uri  = $uri->withHost( str_contains( $host, ':' ) ? '[' . $host . ']' : $host )->withFragment( '' );
 
 		return new SafeUrl( (string) $uri, $scheme, $host, $port, $this->vet( $host ) );
 	}
@@ -157,7 +182,7 @@ class SafeHttp
 	 * @since 1.0.0
 	 *
 	 * @param  string                $url      The URL.
-	 * @param  array<string, mixed>  $query    Query parameters.
+	 * @param  array<string, mixed>  $query    Query parameters, replacing the URL's own query. Empty keeps the URL's query.
 	 * @param  array<string, mixed>  $headers  Request headers.
 	 *
 	 * @throws UnsafeRequestException When the URL, a redirect or the response is refused.
@@ -167,7 +192,7 @@ class SafeHttp
 	 */
 	public function get( string $url, array $query = [], array $headers = [] ): Response
 	{
-		return $this->send( 'GET', $url, [ 'query' => $query, 'headers' => $headers ] );
+		return $this->send( 'GET', $url, array_filter( [ 'query' => $query, 'headers' => $headers ], fn ( array $value ): bool => [] !== $value ) );
 	}
 
 	/**
@@ -177,7 +202,7 @@ class SafeHttp
 	 *
 	 * @param  string                $method   The HTTP method.
 	 * @param  string                $url      The URL.
-	 * @param  array<string, mixed>  $options  Any of OPTIONS: Guzzle's `headers`, `query`, `json`, `form_params`, `multipart` and `body`; `timeout` in seconds; and `max_bytes`, the largest body to accept, overriding the config.
+	 * @param  array<string, mixed>  $options  Any of OPTIONS: Guzzle's `headers`, `query`, `json`, `form_params`, `multipart` and `body`; `timeout` in seconds; and `max_bytes`, the largest body to accept, overriding the config. A non-empty `query` replaces the URL's query, as in Guzzle, and is part of the URL that's checked.
 	 *
 	 * @throws InvalidArgumentException When an option isn't one of OPTIONS.
 	 * @throws UnsafeRequestException   When the URL, a redirect or the response is refused.
@@ -198,14 +223,14 @@ class SafeHttp
 		$timeout  = is_numeric( $options['timeout'] ?? null ) && $options['timeout'] > 0 ? (float) $options['timeout'] : $this->timeout();
 		$follow   = in_array( $method, [ 'GET', 'HEAD' ], true );
 		$deadline = microtime( true ) + $timeout;
-		$target   = $this->check( $url );
+		$target   = $this->check( $this->withQuery( $url, $options['query'] ?? null ) );
 
-		unset( $options['max_bytes'], $options['timeout'] );
+		unset( $options['max_bytes'], $options['timeout'], $options['query'] );
 
 		for ( $redirects = 0; ; $redirects++ ) {
 			$remaining = $deadline - microtime( true );
 
-			if ( $remaining <= 0 ) {
+			if ( $remaining < self::MIN_HOP_SECONDS ) {
 				throw new ConnectionException( sprintf( 'The request to %s timed out while following redirects.', $target->host ) );
 			}
 
@@ -225,8 +250,6 @@ class SafeHttp
 			if ( $next->origin() !== $target->origin() ) {
 				$options['headers'] = $this->withoutCredentials( $options['headers'] ?? [] );
 			}
-
-			unset( $options['query'] );
 
 			$target = $next;
 		}
@@ -335,7 +358,7 @@ class SafeHttp
 				throw UnsafeRequestException::invalidUrl( __( 'The URL\'s host name is not valid.' ) );
 			}
 
-			$host = strtolower( $ascii );
+			$host = rtrim( strtolower( $ascii ), '.' );
 		}
 
 		$labels = explode( '.', $host );
@@ -400,6 +423,10 @@ class SafeHttp
 	 * reads `proxy.no` as final. Guzzle 7 leaves environment proxies to
 	 * libcurl, so it also gets `CURLOPT_NOPROXY`.
 	 *
+	 * `stream` is always off, overriding any factory-wide setting: Guzzle
+	 * sends streamed requests through its stream handler, which can't pin and
+	 * bypasses the size-limited sink.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @param  SafeUrl  $target   The checked URL.
@@ -414,9 +441,10 @@ class SafeHttp
 			'connect_timeout' => min( $this->connectTimeout(), $timeout ),
 			'timeout'         => $timeout,
 			'verify'          => true,
+			'stream'          => false,
 		];
 
-		if ( null !== $target->address && defined( 'CURLOPT_RESOLVE' ) ) {
+		if ( null !== $target->address && $this->canPin() ) {
 			$address = str_contains( $target->address, ':' ) ? '[' . $target->address . ']' : $target->address;
 
 			$options['curl']  = [ CURLOPT_RESOLVE => [ $target->host . ':' . $target->port . ':' . $address ] ];
@@ -452,6 +480,74 @@ class SafeHttp
 	}
 
 	/**
+	 * Checks whether requests can be pinned to a checked address.
+	 *
+	 * Pinning uses curl's CURLOPT_RESOLVE. Without the curl extension a
+	 * resolved host is refused rather than sent unpinned.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return bool Whether the curl extension is available.
+	 */
+	protected function canPin(): bool
+	{
+		return defined( 'CURLOPT_RESOLVE' );
+	}
+
+	/**
+	 * Applies a `query` option to a URL, as Guzzle would.
+	 *
+	 * Folding it in before the check means the URL that's checked, sent and
+	 * used as the base for relative redirects is the one actually requested.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string  $url    The URL.
+	 * @param  mixed   $query  The `query` option: an array, a string, or null.
+	 *
+	 * @throws UnsafeRequestException When the URL is malformed.
+	 *
+	 * @return string The URL with its query replaced, or unchanged when the option is empty.
+	 */
+	protected function withQuery( string $url, mixed $query ): string
+	{
+		if ( is_array( $query ) ) {
+			$query = http_build_query( $query, '', '&', PHP_QUERY_RFC3986 );
+		}
+
+		if ( ! is_string( $query ) || '' === $query ) {
+			return $url;
+		}
+
+		try {
+			return (string) ( new Uri( trim( $url ) ) )->withQuery( $query );
+		} catch ( MalformedUriException|InvalidArgumentException ) {
+			throw UnsafeRequestException::invalidUrl( __( 'The URL is not valid.' ) );
+		}
+	}
+
+	/**
+	 * Removes credential headers the caller didn't pass for this hop.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  RequestInterface  $request        The request, after global options and middleware.
+	 * @param  list<string>      $callerHeaders  The caller's header names for this hop, lowercase.
+	 *
+	 * @return RequestInterface The request.
+	 */
+	protected function stripDefaultCredentials( RequestInterface $request, array $callerHeaders ): RequestInterface
+	{
+		foreach ( self::CREDENTIAL_HEADERS as $name ) {
+			if ( ! in_array( $name, $callerHeaders, true ) ) {
+				$request = $request->withoutHeader( $name );
+			}
+		}
+
+		return $request;
+	}
+
+	/**
 	 * Drops credential headers.
 	 *
 	 * @since 1.0.0
@@ -478,8 +574,13 @@ class SafeHttp
 	 *
 	 * The body goes into a LimitedStream, which aborts the transfer once it's
 	 * over the limit. A Content-Length over the limit aborts it as soon as the
-	 * headers arrive. The final size check covers responses that never pass
-	 * through the sink, such as `Http::fake()` ones.
+	 * headers arrive, except on 204 and 304, which never carry a body. The
+	 * final size check covers responses that never pass through the sink, such
+	 * as `Http::fake()` ones.
+	 *
+	 * Credential headers the caller didn't pass for this hop are removed after
+	 * the application's global HTTP options and middleware have run, so a
+	 * default `Authorization` or `Cookie` never reaches an admin-supplied host.
 	 *
 	 * @since 1.0.0
 	 *
@@ -489,13 +590,17 @@ class SafeHttp
 	 * @param  float                 $timeout   The time left before the whole request's deadline, in seconds.
 	 * @param  int|null              $maxBytes  The body limit. Null for HEAD, which has no body.
 	 *
-	 * @throws UnsafeRequestException When the body is over the limit.
+	 * @throws UnsafeRequestException When the body is over the limit, or the address can't be pinned.
 	 * @throws ConnectionException    When the host can't be reached or the request times out.
 	 *
 	 * @return Response The response.
 	 */
 	protected function dispatch( string $method, SafeUrl $target, array $options, float $timeout, ?int $maxBytes ): Response
 	{
+		if ( null !== $target->address && ! $this->canPin() ) {
+			throw UnsafeRequestException::pinUnavailable( $target->host );
+		}
+
 		$transport = $this->transportOptions( $target, $timeout );
 		$sink      = null;
 
@@ -504,12 +609,19 @@ class SafeHttp
 
 			$transport['sink']       = $sink;
 			$transport['on_headers'] = static function ( ResponseInterface $response ) use ( $sink ): void {
-				$sink->guardLength( $response->getHeaderLine( 'Content-Length' ) );
+				if ( ! in_array( $response->getStatusCode(), self::BODYLESS_STATUSES, true ) ) {
+					$sink->guardLength( $response->getHeaderLine( 'Content-Length' ) );
+				}
 			};
 		}
 
+		$callerHeaders = array_map( fn ( mixed $name ): string => strtolower( (string) $name ), array_keys( is_array( $options['headers'] ?? null ) ? $options['headers'] : [] ) );
+
 		try {
-			$response = $this->http->withOptions( $transport )->send( $method, $target->url, $options );
+			$response = $this->http
+				->withOptions( $transport )
+				->withRequestMiddleware( fn ( RequestInterface $request ): RequestInterface => $this->stripDefaultCredentials( $request, $callerHeaders ) )
+				->send( $method, $target->url, $options );
 		} catch ( Throwable $exception ) {
 			if ( null !== $sink && $sink->exceeded ) {
 				throw UnsafeRequestException::tooLarge( $target->host, (int) $maxBytes );
@@ -522,7 +634,9 @@ class SafeHttp
 			return $response;
 		}
 
-		if ( $sink->exceeded || $sink->announcesTooMuch( $response->header( 'Content-Length' ) ) || strlen( $response->body() ) > $maxBytes ) {
+		$announced = in_array( $response->status(), self::BODYLESS_STATUSES, true ) ? '' : $response->header( 'Content-Length' );
+
+		if ( $sink->exceeded || $sink->announcesTooMuch( $announced ) || strlen( $response->body() ) > $maxBytes ) {
 			throw UnsafeRequestException::tooLarge( $target->host, (int) $maxBytes );
 		}
 

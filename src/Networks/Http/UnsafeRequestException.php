@@ -58,6 +58,15 @@ class UnsafeRequestException extends RuntimeException
 	public const PRIVATE_ADDRESS = 'private_address';
 
 	/**
+	 * The host had to be resolved, but the connection can't be pinned to the checked address.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var string
+	 */
+	public const PIN_UNAVAILABLE = 'pin_unavailable';
+
+	/**
 	 * The response redirected more times than allowed.
 	 *
 	 * @since 1.0.0
@@ -130,6 +139,20 @@ class UnsafeRequestException extends RuntimeException
 	public static function privateAddress( string $host ): self
 	{
 		return new self( __( 'The host :host is on a private or reserved network address, so it can\'t be contacted.', [ 'host' => $host ] ), self::PRIVATE_ADDRESS, $host );
+	}
+
+	/**
+	 * Creates the exception for a host that can't be contacted without an address pin.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string  $host  The host.
+	 *
+	 * @return self The exception.
+	 */
+	public static function pinUnavailable( string $host ): self
+	{
+		return new self( __( 'The host :host can\'t be contacted safely because the PHP curl extension is not installed.', [ 'host' => $host ] ), self::PIN_UNAVAILABLE, $host );
 	}
 
 	/**

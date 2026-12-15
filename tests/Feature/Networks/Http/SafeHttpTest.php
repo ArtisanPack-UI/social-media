@@ -23,6 +23,8 @@ beforeEach( function (): void {
 
 	$this->app->instance( HostResolver::class, $this->resolver );
 
+	Http::preventStrayRequests();
+
 	$this->safeHttp = fn (): SafeHttp => app( SafeHttp::class );
 
 	$this->refusal = function ( callable $callback ): UnsafeRequestException {
@@ -46,6 +48,7 @@ it( 'accepts an https URL whose host resolves to public addresses and pins the f
 	$url = ( $this->safeHttp )()->check( 'https://Mastodon.Example./api/v1/instance?x=1' );
 
 	expect( $url->url )->toBe( 'https://mastodon.example/api/v1/instance?x=1' )
+		->and( ( $this->safeHttp )()->check( 'https://mastodon.example/a#frag' )->url )->toBe( 'https://mastodon.example/a' )
 		->and( $url->scheme )->toBe( 'https' )
 		->and( $url->host )->toBe( 'mastodon.example' )
 		->and( $url->port )->toBe( 443 )
@@ -490,3 +493,153 @@ it( 'refuses localhost end to end with the system resolver', function (): void {
 
 	expect( $exception->reason )->toBe( UnsafeRequestException::PRIVATE_ADDRESS );
 } );
+
+it( 'parses the escape hatch from the environment through the config file', function ( string $value, bool $expected ): void {
+	$name     = 'SOCIAL_HTTP_ALLOW_PRIVATE_HOSTS';
+	$previous = [ getenv( $name ), $_ENV[ $name ] ?? null, $_SERVER[ $name ] ?? null ];
+
+	putenv( $name . '=' . $value );
+	$_ENV[ $name ]    = $value;
+	$_SERVER[ $name ] = $value;
+
+	try {
+		$config = require dirname( __DIR__, 4 ) . '/config/social-media.php';
+	} finally {
+		false === $previous[0] ? putenv( $name ) : putenv( $name . '=' . $previous[0] );
+
+		if ( null === $previous[1] ) {
+			unset( $_ENV[ $name ] );
+		} else {
+			$_ENV[ $name ] = $previous[1];
+		}
+
+		if ( null === $previous[2] ) {
+			unset( $_SERVER[ $name ] );
+		} else {
+			$_SERVER[ $name ] = $previous[2];
+		}
+	}
+
+	config( [ 'social-media.http.allow_private_hosts' => $config['http']['allow_private_hosts'] ] );
+
+	expect( ( $this->safeHttp )()->allowsPrivateHosts() )->toBe( $expected );
+} )->with( [
+	[ 'off', false ],
+	[ 'no', false ],
+	[ 'false', false ],
+	[ '0', false ],
+	[ 'true', true ],
+	[ 'on', true ],
+	[ '1', true ],
+] );
+
+it( 'keeps the URL\'s own query when get() has no query', function (): void {
+	Http::fake( [ '*' => Http::response( 'ok' ) ] );
+
+	( $this->safeHttp )()->get( 'https://mastodon.example/items?page=2' );
+
+	Http::assertSent( fn ( Request $request ): bool => 'https://mastodon.example/items?page=2' === $request->url() );
+} );
+
+it( 'resolves a relative redirect against the URL with its query option applied', function (): void {
+	Http::fake( [
+		'https://mastodon.example/items?page=2' => Http::sequence()
+			->push( '', 302, [ 'Location' => '#results' ] )
+			->push( 'done' ),
+	] );
+
+	$response = ( $this->safeHttp )()->get( 'https://mastodon.example/items', [ 'page' => 2 ] );
+
+	expect( $response->body() )->toBe( 'done' );
+
+	Http::assertSentCount( 2 );
+	Http::assertSent( fn ( Request $request ): bool => 'https://mastodon.example/items?page=2' === $request->url() );
+} );
+
+it( 'checks the query option as part of the URL', function (): void {
+	Http::fake();
+
+	expect( fn () => ( $this->safeHttp )()->get( 'https://internal.example/', [ 'a' => 'b' ] ) )
+		->toThrow( UnsafeRequestException::class );
+
+	Http::assertNothingSent();
+} );
+
+it( 'times out before a hop with less than a millisecond left', function (): void {
+	Http::fake();
+
+	expect( fn () => ( $this->safeHttp )()->send( 'GET', 'https://mastodon.example/', [ 'timeout' => 0.0001 ] ) )
+		->toThrow( ConnectionException::class );
+
+	Http::assertNothingSent();
+} );
+
+it( 'strips credentials the application sets as defaults, keeping the caller\'s own', function (): void {
+	$seen = [];
+
+	Http::globalOptions( [ 'headers' => [ 'Authorization' => 'Bearer app-wide', 'Cookie' => 'app=1', 'X-App' => 'kept' ] ] );
+	Http::globalRequestMiddleware( fn ( $request ) => $request->withHeader( 'Proxy-Authorization', 'Basic app' ) );
+
+	Http::fake( function ( Request $request ) use ( &$seen ) {
+		$seen[] = $request;
+
+		return Http::response( 'ok' );
+	} );
+
+	( $this->safeHttp )()->get( 'https://mastodon.example/' );
+	( $this->safeHttp )()->get( 'https://mastodon.example/', [], [ 'Authorization' => 'Bearer caller' ] );
+
+	expect( $seen[0]->hasHeader( 'Authorization' ) )->toBeFalse()
+		->and( $seen[0]->hasHeader( 'Cookie' ) )->toBeFalse()
+		->and( $seen[0]->hasHeader( 'Proxy-Authorization' ) )->toBeFalse()
+		->and( $seen[0]->header( 'X-App' ) )->toBe( [ 'kept' ] )
+		->and( $seen[1]->header( 'Authorization' ) )->toBe( [ 'Bearer caller' ] );
+} );
+
+it( 'turns off a factory-wide stream option', function (): void {
+	$seen = null;
+
+	Http::globalOptions( [ 'stream' => true ] );
+	Http::fake( function ( Request $request, array $options ) use ( &$seen ) {
+		$seen = $options;
+
+		return Http::response( 'ok' );
+	} );
+
+	( $this->safeHttp )()->get( 'https://mastodon.example/' );
+
+	expect( $seen['stream'] )->toBeFalse();
+} );
+
+it( 'refuses a resolved host when the connection cannot be pinned', function (): void {
+	Http::fake( [ '*' => Http::response( 'ok' ) ] );
+
+	$safeHttp = new class( app( Illuminate\Http\Client\Factory::class ), $this->resolver ) extends SafeHttp {
+		protected function canPin(): bool
+		{
+			return false;
+		}
+	};
+
+	$exception = ( $this->refusal )( fn () => $safeHttp->get( 'https://mastodon.example/' ) );
+
+	expect( $exception->reason )->toBe( UnsafeRequestException::PIN_UNAVAILABLE );
+
+	Http::assertNothingSent();
+
+	expect( $safeHttp->get( 'https://[2606:4700::1111]/' )->body() )->toBe( 'ok' );
+} );
+
+it( 'accepts a bodyless 304 whose Content-Length is over the limit', function (): void {
+	config( [ 'social-media.http.max_response_bytes' => 100 ] );
+
+	Http::fake( [ '*' => Http::response( '', 304, [ 'Content-Length' => '5000' ] ) ] );
+
+	expect( ( $this->safeHttp )()->get( 'https://mastodon.example/' )->status() )->toBe( 304 );
+} );
+
+it( 'drops a trailing ideographic full stop after converting an international host', function (): void {
+	$this->resolver->hosts['xn--bcher-kva.example'] = [ '203.0.114.40' ];
+
+	expect( ( $this->safeHttp )()->check( 'https://bücher.example。/' )->host )->toBe( 'xn--bcher-kva.example' );
+} )->skip( ! function_exists( 'idn_to_ascii' ), 'Needs the intl extension.' );

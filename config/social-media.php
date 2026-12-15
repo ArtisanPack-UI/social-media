@@ -108,7 +108,8 @@ return [
 	|                      Mastodon or PDS in development. Never turn this on
 	|                      in production.
 	| connect_timeout:     seconds to wait for a connection.
-	| timeout:             seconds the whole request may take.
+	| timeout:             seconds the whole request may take, redirects
+	|                      included. A hung DNS lookup can't be interrupted.
 	| max_redirects:       redirects a GET may follow. Other methods never
 	|                      follow them.
 	| max_response_bytes:  the largest response body accepted.
@@ -116,7 +117,7 @@ return [
 	*/
 
 	'http' => [
-		'allow_private_hosts' => (bool) env( 'SOCIAL_HTTP_ALLOW_PRIVATE_HOSTS', false ),
+		'allow_private_hosts' => env( 'SOCIAL_HTTP_ALLOW_PRIVATE_HOSTS', false ),
 		'connect_timeout'     => 5,
 		'timeout'             => 20,
 		'max_redirects'       => 3,
