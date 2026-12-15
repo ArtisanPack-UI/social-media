@@ -59,10 +59,12 @@ return [
 	|
 	| Where the package keeps its bookkeeping: the "scheduler seen" and
 	| "worker seen" stamps, the markers that stop social-media:publish-due
-	| from dispatching a post twice, and the heartbeat job's lock. Use a store
-	| that supports atomic locks and is shared by every server that runs the
-	| scheduler or a worker, such as redis or database; the `array` store
-	| forgets everything between runs. Null uses the default.
+	| from dispatching a post twice, the locks that stop two workers from
+	| refreshing one grant's credentials at once, and the heartbeat and
+	| account-check jobs' uniqueness locks. Use a store that supports atomic
+	| locks and is shared by every server that runs the scheduler or a
+	| worker, such as redis or database; the `array` store forgets everything
+	| between runs. Null uses the default.
 	|
 	*/
 

@@ -37,7 +37,7 @@ beforeEach( function (): void {
 			'external_id' => 't:main',
 			'handle'      => 'jacob',
 			'metadata'    => [ 'blog_name' => 'jacob', 'user_name' => 'jacob', 'primary' => true ],
-			'auth'        => new TumblrAuthPayload( 'consumer-key', 'consumer-secret', 'access-1', 'refresh-1', 1765802520, 'basic write offline_access', 'jacob', grantId: 't:main' ),
+			'auth'        => new TumblrAuthPayload( 'consumer-key', 'consumer-secret', 'access-1', 'refresh-1', 1797338520, 'basic write offline_access', 'jacob', grantId: 't:main' ),
 		] );
 
 		$post = SocialPost::factory()->create();
