@@ -38,10 +38,13 @@ use Throwable;
  * Publishes to, reads from and deletes on one Bluesky account.
  *
  * Posts are `app.bsky.feed.post` records written with `createRecord` under a
- * record key derived from the segment's idempotency key (BlueskyRecordKey).
- * Before writing, the client reads that key with `getRecord`: a record that's
- * already there was created by an earlier attempt, and is returned as the
- * published post instead of being sent again. That's why the guarantee is
+ * record key derived from the segment's idempotency key (BlueskyRecordKey),
+ * and carry that idempotency key in the KEY_FIELD field. Before writing, the
+ * client reads the key with `getRecord`: this segment's record there was
+ * created by an earlier attempt, and is returned as the published post
+ * instead of being sent again. Another segment's record there (two keys made
+ * in the same millisecond can derive the same TID) moves the client on to the
+ * next key in a fixed sequence, so a retry always lands on its own record. That's why the guarantee is
  * permanent(). A duplicate key on `createRecord` comes back as a generic 500,
  * so a 5xx or lost response is checked with `getRecord` once more before it's
  * reported as ambiguous.
@@ -92,6 +95,40 @@ class BlueskyClient implements NetworkClient, SupportsThreads
 	 * @var int
 	 */
 	public const MAX_MENTION_LOOKUPS = 20;
+
+	/**
+	 * The record field that carries the segment's idempotency key.
+	 *
+	 * Lexicon records accept extra fields. A lookup only counts a record as
+	 * the segment's own when this field matches, so a segment whose derived
+	 * record key collides with another's moves on to the next key instead of
+	 * taking the other post for its own.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var string
+	 */
+	public const KEY_FIELD = 'artisanpackIdempotencyKey';
+
+	/**
+	 * The most record keys tried for one segment before giving up.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var int
+	 */
+	public const MAX_RECORD_KEY_PROBES = 16;
+
+	/**
+	 * The total time mention lookups may take for one post, in seconds.
+	 *
+	 * Kept well under the publish job's timeout. Mentions not resolved in time stay plain text.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var int
+	 */
+	public const MENTION_LOOKUP_BUDGET = 10;
 
 	/**
 	 * The timeout for resolving one mentioned handle, in seconds.
@@ -291,7 +328,7 @@ class BlueskyClient implements NetworkClient, SupportsThreads
 			);
 		}
 
-		$handle = $this->verifiedHandle( $auth, $session['handle'] ?? null );
+		$handle = $this->verifiedHandle( $auth );
 
 		try {
 			$profile = $this->profile( $auth, 'verifyAuth' );
@@ -353,39 +390,10 @@ class BlueskyClient implements NetworkClient, SupportsThreads
 		}
 
 		return $this->auth->startSession(
-			new BlueskyIdentity( $identity->did, $identity->handle ?? $auth->handle, $identity->pdsUrl ),
+			$identity,
 			$auth->appPassword,
 			'refreshAuth',
 		);
-	}
-
-	/**
-	 * Gets the handle to report for the session, verified both ways.
-	 *
-	 * The PDS's word alone isn't trusted: a self-hosted PDS could claim any
-	 * handle. The handle verified at connect time is used when it matches,
-	 * otherwise the DID is resolved again.
-	 *
-	 * @since 1.0.0
-	 *
-	 * @param  BlueskyAuthPayload  $auth     The session.
-	 * @param  mixed               $claimed  The handle `getSession` returned.
-	 *
-	 * @return string|null The verified handle, or null.
-	 */
-	protected function verifiedHandle( BlueskyAuthPayload $auth, mixed $claimed ): ?string
-	{
-		$claimed = is_string( $claimed ) ? BlueskyIdentityResolver::normalizeHandle( $claimed ) : null;
-
-		if ( null !== $claimed && $claimed === $auth->handle ) {
-			return $claimed;
-		}
-
-		try {
-			return $this->resolver->resolveDid( $auth->did )->handle;
-		} catch ( RejectedException ) {
-			return null;
-		}
 	}
 
 	/**
@@ -398,6 +406,28 @@ class BlueskyClient implements NetworkClient, SupportsThreads
 	public function idempotency(): IdempotencyGuarantee
 	{
 		return IdempotencyGuarantee::permanent();
+	}
+
+	/**
+	 * Gets the account's current handle, verified both ways.
+	 *
+	 * Neither the PDS's `getSession` answer nor the handle stored at connect
+	 * time is trusted: a self-hosted PDS could claim any handle, and a handle
+	 * can move to another account. The DID is resolved again instead.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  BlueskyAuthPayload  $auth  The session.
+	 *
+	 * @return string|null The verified handle, or null when there's none or it can't be checked.
+	 */
+	protected function verifiedHandle( BlueskyAuthPayload $auth ): ?string
+	{
+		try {
+			return $this->resolver->resolveDid( $auth->did )->handle;
+		} catch ( RejectedException ) {
+			return null;
+		}
 	}
 
 	/**
@@ -415,27 +445,80 @@ class BlueskyClient implements NetworkClient, SupportsThreads
 	 */
 	protected function post( PublishRequest $request, ?ReplyContext $replyTo, string $operation ): PublishedPost
 	{
-		$auth = $this->session( $operation );
-
-		try {
-			$rkey = BlueskyRecordKey::fromIdempotencyKey( $request->idempotencyKey );
-		} catch ( InvalidArgumentException $exception ) {
-			throw new RejectedException( $exception->getMessage(), Network::BLUESKY, $operation, false, null, [], $exception );
-		}
-
-		$existing = $this->existingPost( $auth, $rkey, $operation );
+		$auth                = $this->session( $operation );
+		[ $rkey, $existing ] = $this->claimRecordKey( $auth, $request->idempotencyKey, $operation );
 
 		if ( null !== $existing ) {
 			return $existing;
 		}
 
-		$record = $this->record( $auth, $request, $replyTo, $operation );
+		$record                     = $this->record( $auth, $request, $replyTo, $operation );
+		$record[ self::KEY_FIELD ]  = $request->idempotencyKey;
 
 		try {
 			return $this->createRecord( $auth, $rkey, $record, $operation );
 		} catch ( AmbiguousException $exception ) {
-			return $this->confirmAfterAmbiguous( $auth, $rkey, $operation ) ?? throw $exception;
+			return $this->confirmAfterAmbiguous( $auth, $rkey, $request->idempotencyKey, $operation ) ?? throw $exception;
 		}
+	}
+
+	/**
+	 * Finds the record key for a segment: its own record's, or the first free one.
+	 *
+	 * Keys are tried in BlueskyRecordKey's order for the idempotency key. A
+	 * key holding this segment's record means an earlier attempt published
+	 * it. A key holding another segment's record (a collision) is skipped. The
+	 * walk is the same on every attempt, so a retry always finds its own record.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  BlueskyAuthPayload  $auth            The session.
+	 * @param  string              $idempotencyKey  The segment's idempotency key.
+	 * @param  string              $operation       The operation.
+	 *
+	 * @throws RejectedException When the key isn't a UUIDv7, a lookup fails, or every key is taken.
+	 *
+	 * @return array{0: string, 1: PublishedPost|null} The record key, and the post when it's already published.
+	 */
+	protected function claimRecordKey( BlueskyAuthPayload $auth, string $idempotencyKey, string $operation ): array
+	{
+		for ( $probe = 0; $probe < self::MAX_RECORD_KEY_PROBES; $probe++ ) {
+			try {
+				$rkey = BlueskyRecordKey::fromIdempotencyKey( $idempotencyKey, $probe );
+			} catch ( InvalidArgumentException $exception ) {
+				throw new RejectedException( $exception->getMessage(), Network::BLUESKY, $operation, false, null, [], $exception );
+			}
+
+			$record = $this->getRecord( $auth, $auth->did, $rkey, $operation );
+
+			if ( null === $record ) {
+				return [ $rkey, null ];
+			}
+
+			if ( $this->owns( $record, $idempotencyKey ) ) {
+				return [ $rkey, $this->publishedRecord( $auth, $record, $operation ) ];
+			}
+		}
+
+		throw new RejectedException( __( 'No free Bluesky record key was found for the post.' ), Network::BLUESKY, $operation, false, null, [ 'host' => $auth->host() ] );
+	}
+
+	/**
+	 * Checks whether a record was written for a segment.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  array<array-key, mixed>  $record          The `getRecord` response.
+	 * @param  string                   $idempotencyKey  The segment's idempotency key.
+	 *
+	 * @return bool Whether the record carries the key.
+	 */
+	protected function owns( array $record, string $idempotencyKey ): bool
+	{
+		$value = is_array( $record['value'] ?? null ) ? $record['value'] : [];
+		$key   = $value[ self::KEY_FIELD ] ?? null;
+
+		return is_string( $key ) && 0 === strcasecmp( $key, $idempotencyKey );
 	}
 
 	/**
@@ -477,48 +560,45 @@ class BlueskyClient implements NetworkClient, SupportsThreads
 	}
 
 	/**
-	 * Looks the record key up after an ambiguous write: a record that's there was created.
+	 * Looks the record key up after an ambiguous write: this segment's record there means it was created.
 	 *
 	 * A failed check is ignored, so the write stays ambiguous.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param  BlueskyAuthPayload  $auth       The session.
-	 * @param  string              $rkey       The record key.
-	 * @param  string              $operation  The operation.
+	 * @param  BlueskyAuthPayload  $auth            The session.
+	 * @param  string              $rkey            The record key.
+	 * @param  string              $idempotencyKey  The segment's idempotency key.
+	 * @param  string              $operation       The operation.
 	 *
-	 * @return PublishedPost|null The post, or null when it isn't there or the check failed.
+	 * @return PublishedPost|null The post, or null when it isn't there, isn't this segment's, or the check failed.
 	 */
-	protected function confirmAfterAmbiguous( BlueskyAuthPayload $auth, string $rkey, string $operation ): ?PublishedPost
+	protected function confirmAfterAmbiguous( BlueskyAuthPayload $auth, string $rkey, string $idempotencyKey, string $operation ): ?PublishedPost
 	{
 		try {
-			return $this->existingPost( $auth, $rkey, $operation );
+			$record = $this->getRecord( $auth, $auth->did, $rkey, $operation );
+
+			return null !== $record && $this->owns( $record, $idempotencyKey ) ? $this->publishedRecord( $auth, $record, $operation ) : null;
 		} catch ( RejectedException ) {
 			return null;
 		}
 	}
 
 	/**
-	 * Reads the post an earlier attempt may have written under the record key.
+	 * Builds the published post from a `getRecord` response.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param  BlueskyAuthPayload  $auth       The session.
-	 * @param  string              $rkey       The record key.
-	 * @param  string              $operation  The operation.
+	 * @param  BlueskyAuthPayload       $auth       The session.
+	 * @param  array<array-key, mixed>  $record     The record (`uri`, `cid`, `value`).
+	 * @param  string                   $operation  The operation.
 	 *
-	 * @throws RejectedException When the read fails, so nothing is sent.
+	 * @throws RejectedException When the record has no reference.
 	 *
-	 * @return PublishedPost|null The post, or null when there's no record under the key.
+	 * @return PublishedPost The post.
 	 */
-	protected function existingPost( BlueskyAuthPayload $auth, string $rkey, string $operation ): ?PublishedPost
+	protected function publishedRecord( BlueskyAuthPayload $auth, array $record, string $operation ): PublishedPost
 	{
-		$record = $this->getRecord( $auth, $auth->did, $rkey, $operation );
-
-		if ( null === $record ) {
-			return null;
-		}
-
 		$uri = $this->stringField( $record, 'uri' );
 		$cid = $this->stringField( $record, 'cid' );
 
@@ -657,8 +737,8 @@ class BlueskyClient implements NetworkClient, SupportsThreads
 	 * Swaps each mention facet's handle for its DID, dropping mentions that don't resolve.
 	 *
 	 * Handles are resolved by the PDS with `com.atproto.identity.resolveHandle`,
-	 * at most MAX_MENTION_LOOKUPS of them, so a post full of mentions can't
-	 * hold the send up for long.
+	 * at most MAX_MENTION_LOOKUPS of them within MENTION_LOOKUP_BUDGET seconds,
+	 * so a post full of mentions or a slow PDS can't hold the send up for long.
 	 *
 	 * @since 1.0.0
 	 *
@@ -669,8 +749,9 @@ class BlueskyClient implements NetworkClient, SupportsThreads
 	 */
 	protected function resolveMentions( BlueskyAuthPayload $auth, array $facets ): array
 	{
-		$dids = [];
-		$kept = [];
+		$dids     = [];
+		$kept     = [];
+		$deadline = CarbonImmutable::now()->addSeconds( self::MENTION_LOOKUP_BUDGET );
 
 		foreach ( $facets as $facet ) {
 			$feature = $facet['features'][0];
@@ -679,7 +760,10 @@ class BlueskyClient implements NetworkClient, SupportsThreads
 				$handle = strtolower( $feature['did'] );
 
 				if ( ! array_key_exists( $handle, $dids ) ) {
-					$dids[ $handle ] = count( $dids ) < self::MAX_MENTION_LOOKUPS ? $this->resolveMention( $auth, $handle ) : null;
+					$remaining       = CarbonImmutable::now()->diffInMilliseconds( $deadline, false ) / 1000;
+					$dids[ $handle ] = count( $dids ) < self::MAX_MENTION_LOOKUPS && $remaining >= 0.5
+						? $this->resolveMention( $auth, $handle, min( (float) self::MENTION_LOOKUP_TIMEOUT, $remaining ) )
+						: null;
 				}
 
 				if ( null === $dids[ $handle ] ) {
@@ -700,15 +784,16 @@ class BlueskyClient implements NetworkClient, SupportsThreads
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param  BlueskyAuthPayload  $auth    The session.
-	 * @param  string              $handle  The handle.
+	 * @param  BlueskyAuthPayload  $auth     The session.
+	 * @param  string              $handle   The handle.
+	 * @param  float               $timeout  The most seconds the lookup may take.
 	 *
 	 * @return string|null The DID, or null when it can't be resolved.
 	 */
-	protected function resolveMention( BlueskyAuthPayload $auth, string $handle ): ?string
+	protected function resolveMention( BlueskyAuthPayload $auth, string $handle, float $timeout ): ?string
 	{
 		try {
-			$response = $this->api->call( 'GET', $auth->pdsUrl, 'com.atproto.identity.resolveHandle', 'resolveHandle', [ 'timeout' => self::MENTION_LOOKUP_TIMEOUT ], query: [ 'handle' => $handle ] );
+			$response = $this->api->call( 'GET', $auth->pdsUrl, 'com.atproto.identity.resolveHandle', 'resolveHandle', [ 'timeout' => $timeout ], query: [ 'handle' => $handle ] );
 			$did      = $this->api->json( $response, $auth->host(), 'resolveHandle' )['did'] ?? null;
 		} catch ( RejectedException ) {
 			return null;

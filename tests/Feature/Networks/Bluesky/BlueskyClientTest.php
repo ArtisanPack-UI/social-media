@@ -21,8 +21,10 @@ use ArtisanPackUI\SocialMedia\Networks\Exceptions\NetworkException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RateLimitedException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RejectedException;
 use ArtisanPackUI\SocialMedia\Networks\Http\HostResolver;
+use ArtisanPackUI\SocialMedia\Networks\Http\SafeHttp;
 use ArtisanPackUI\SocialMedia\Networks\Network;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
@@ -69,11 +71,15 @@ beforeEach( function (): void {
 
 	$this->created = fn ( string $rkey ): array => [ 'uri' => 'at://' . Bluesky::DID . '/app.bsky.feed.post/' . $rkey, 'cid' => 'bafyreicid' . $rkey, 'commit' => [ 'cid' => 'bafycommit', 'rev' => '3l' ] ];
 
+	$this->stored = fn ( string $rkey, string $key ): array => [
+		...( $this->created )( $rkey ),
+		'value' => [ '$type' => 'app.bsky.feed.post', 'text' => 'Hello', 'createdAt' => '2026-12-15T10:00:00.000Z', BlueskyClient::KEY_FIELD => $key ],
+	];
+
 	$this->notFound = Http::response( [ 'error' => 'RecordNotFound', 'message' => 'Could not locate record' ], 400 );
 
 	$this->image = function ( ?string $alt = 'A red square', int $bytes = 16 ): PreparedMedia {
-		$path = tempnam( sys_get_temp_dir(), 'bsky' );
-		file_put_contents( $path, str_repeat( 'x', $bytes ) );
+		$path = fixturePath( str_repeat( 'x', $bytes ) );
 
 		return new PreparedMedia( $path, 'image/png', $alt, 40, 30, $bytes );
 	};
@@ -112,7 +118,8 @@ describe( 'publishing', function (): void {
 			'pds.example/xrpc/com.atproto.repo.createRecord' => Http::response( ( $this->created )( $this->rkey ) ),
 		] );
 
-		$published = ( $this->client )()->publish( new PublishRequest( $this->key, 'Hello Bluesky' ) );
+		$account   = ( $this->account )();
+		$published = ( $this->client )( $account )->publish( new PublishRequest( $this->key, 'Hello Bluesky' ) );
 
 		expect( $published->reference->id )->toBe( 'at://' . Bluesky::DID . '/app.bsky.feed.post/' . $this->rkey )
 			->and( $published->reference->url )->toBe( 'https://bsky.app/profile/' . Bluesky::DID . '/post/' . $this->rkey )
@@ -128,16 +135,14 @@ describe( 'publishing', function (): void {
 			->and( $create->data()['record']['$type'] )->toBe( 'app.bsky.feed.post' )
 			->and( $create->data()['record']['text'] )->toBe( 'Hello Bluesky' )
 			->and( $create->data()['record'] )->not->toHaveKeys( [ 'facets', 'embed', 'reply' ] )
+			->and( $create->data()['record'][ BlueskyClient::KEY_FIELD ] )->toBe( $this->key )
 			->and( $create->hasHeader( 'Authorization', 'Bearer ' . Bluesky::payload()->accessJwt ) )->toBeFalse()
-			->and( $create->header( 'Authorization' )[0] )->toStartWith( 'Bearer ' );
+			->and( $create->header( 'Authorization' ) )->toBe( [ 'Bearer ' . $account->auth->accessJwt ] );
 	} );
 
 	it( 'returns the record an earlier attempt created instead of sending it again', function (): void {
 		Http::fake( [
-			'pds.example/xrpc/com.atproto.repo.getRecord*' => Http::response( [
-				...( $this->created )( $this->rkey ),
-				'value' => [ '$type' => 'app.bsky.feed.post', 'text' => 'Hello', 'createdAt' => '2026-12-15T10:00:00.000Z' ],
-			] ),
+			'pds.example/xrpc/com.atproto.repo.getRecord*' => Http::response( ( $this->stored )( $this->rkey, $this->key ) ),
 		] );
 
 		$published = ( $this->client )()->publish( new PublishRequest( $this->key, 'Hello' ) );
@@ -151,7 +156,7 @@ describe( 'publishing', function (): void {
 		Http::fake( [
 			'pds.example/xrpc/com.atproto.repo.getRecord*'   => Http::sequence()
 				->push( [ 'error' => 'RecordNotFound' ], 400 )
-				->push( ( $this->created )( $this->rkey ) ),
+				->push( ( $this->stored )( $this->rkey, $this->key ) ),
 			'pds.example/xrpc/com.atproto.repo.createRecord' => Http::response( [ 'error' => 'InternalServerError', 'message' => 'Internal Server Error' ], 500 ),
 		] );
 
@@ -174,6 +179,61 @@ describe( 'publishing', function (): void {
 		'timeout'   => fn () => fn () => throw new ConnectionException( 'timed out' ),
 		'no uri'    => fn () => fn () => Http::response( [ 'commit' => [] ] ),
 	] );
+
+	it( 'skips a derived record key that holds another segment\'s post, and finds its own on retry', function (): void {
+		$first  = '019b2353-4c80-7abc-8def-0123456789ab';
+		$second = '019b2353-4c80-7abc-9fff-fffffffff9ab';
+		$rkeys  = [ BlueskyRecordKey::fromIdempotencyKey( $second ), BlueskyRecordKey::fromIdempotencyKey( $second, 1 ) ];
+		$posts  = [ $rkeys[0] => ( $this->stored )( $rkeys[0], $first ) ];
+
+		expect( $rkeys[0] )->toBe( BlueskyRecordKey::fromIdempotencyKey( $first ) );
+
+		Http::fake( [
+			'pds.example/xrpc/com.atproto.repo.getRecord*'   => function ( Request $request ) use ( &$posts ): mixed {
+				parse_str( (string) parse_url( $request->url(), PHP_URL_QUERY ), $query );
+
+				return isset( $posts[ $query['rkey'] ] ) ? Http::response( $posts[ $query['rkey'] ] ) : Http::response( [ 'error' => 'RecordNotFound' ], 400 );
+			},
+			'pds.example/xrpc/com.atproto.repo.createRecord' => function ( Request $request ) use ( &$posts ): mixed {
+				$posts[ $request->data()['rkey'] ] = [ ...( $this->created )( $request->data()['rkey'] ), 'value' => $request->data()['record'] ];
+
+				return Http::response( ( $this->created )( $request->data()['rkey'] ) );
+			},
+		] );
+
+		$published = ( $this->client )()->publish( new PublishRequest( $second, 'Second' ) );
+		$retried   = ( $this->client )()->publish( new PublishRequest( $second, 'Second' ) );
+
+		expect( $published->reference->id )->toEndWith( '/' . $rkeys[1] )
+			->and( $retried->reference->id )->toBe( $published->reference->id )
+			->and( ( $this->sent )( 'com.atproto.repo.createRecord' ) )->toHaveCount( 1 );
+	} );
+
+	it( 'does not take another segment\'s record as confirmation of an ambiguous write', function (): void {
+		Http::fake( [
+			'pds.example/xrpc/com.atproto.repo.getRecord*'   => Http::sequence()
+				->push( [ 'error' => 'RecordNotFound' ], 400 )
+				->push( ( $this->stored )( $this->rkey, (string) Str::uuid7() ) ),
+			'pds.example/xrpc/com.atproto.repo.createRecord' => Http::response( [ 'error' => 'InternalServerError' ], 500 ),
+		] );
+
+		expect( ( $this->failure )( fn () => ( $this->client )()->publish( new PublishRequest( $this->key, 'Hello' ) ) ) )->toBeInstanceOf( AmbiguousException::class );
+	} );
+
+	it( 'reports a raw Guzzle transfer failure on the write as ambiguous, as older Laravel 12 releases throw it', function (): void {
+		$http = Mockery::mock( SafeHttp::class );
+		$http->shouldReceive( 'send' )->andReturnUsing( function ( string $method, string $url ): Illuminate\Http\Client\Response {
+			if ( str_contains( $url, 'getRecord' ) ) {
+				return new Illuminate\Http\Client\Response( new GuzzleHttp\Psr7\Response( 400, [], '{"error":"RecordNotFound"}' ) );
+			}
+
+			throw new GuzzleHttp\Exception\RequestException( 'truncated', new GuzzleHttp\Psr7\Request( $method, $url ) );
+		} );
+
+		$this->app->instance( SafeHttp::class, $http );
+
+		expect( ( $this->failure )( fn () => ( $this->client )()->publish( new PublishRequest( $this->key, 'Hello' ) ) ) )->toBeInstanceOf( AmbiguousException::class );
+	} );
 
 	it( 'sends nothing when the record key check fails', function (): void {
 		Http::fake( [ 'pds.example/xrpc/com.atproto.repo.getRecord*' => Http::response( [ 'error' => 'InternalServerError' ], 503 ) ] );
@@ -221,6 +281,27 @@ describe( 'publishing', function (): void {
 
 		expect( ( $this->sent )( 'com.atproto.identity.resolveHandle' ) )->toHaveCount( 20 )
 			->and( $facets )->toHaveCount( 21 );
+	} );
+
+	it( 'stops resolving mentions when the time budget runs out', function (): void {
+		CarbonImmutable::setTestNow( CarbonImmutable::parse( '2026-12-15 12:00:00', 'UTC' ) );
+
+		Http::fake( [
+			'pds.example/xrpc/com.atproto.repo.getRecord*'         => $this->notFound,
+			'pds.example/xrpc/com.atproto.identity.resolveHandle*' => function (): mixed {
+				CarbonImmutable::setTestNow( CarbonImmutable::now()->addSeconds( 4 ) );
+
+				return Http::response( [ 'did' => 'did:plc:bobbobbobbobbobbobbobbob' ] );
+			},
+			'pds.example/xrpc/com.atproto.repo.createRecord'       => Http::response( ( $this->created )( $this->rkey ) ),
+		] );
+
+		( $this->client )()->publish( new PublishRequest( $this->key, '@a.bsky.social @b.bsky.social @c.bsky.social @d.bsky.social @e.bsky.social' ) );
+
+		expect( ( $this->sent )( 'com.atproto.identity.resolveHandle' ) )->toHaveCount( 3 )
+			->and( ( $this->sent )( 'com.atproto.repo.createRecord' )[0]->data()['record']['facets'] )->toHaveCount( 3 );
+
+		CarbonImmutable::setTestNow();
 	} );
 
 	it( 'replies with both the root and the parent', function (): void {
@@ -393,6 +474,28 @@ describe( 'link cards', function (): void {
 		expect( ( $this->sent )( 'com.atproto.repo.createRecord' )[0]->data()['record'] )->not->toHaveKey( 'embed' );
 	} );
 
+	it( 'resolves a relative page image against the URL the page redirected to', function (): void {
+		Http::fake( [
+			'news.example/old'                             => Http::response( '', 301, [ 'Location' => '/news/story' ] ),
+			'news.example/news/story'                      => Http::response( '<meta property="og:title" content="T"><meta property="og:image" content="card.png">', 200, [ 'Content-Type' => 'text/html' ] ),
+			'news.example/news/card.png'                   => Http::response( (string) file_get_contents( imageFixture( 400, 200 ) ), 200, [ 'Content-Type' => 'image/png' ] ),
+			'pds.example/xrpc/com.atproto.repo.uploadBlob' => Http::response( ( $this->blob )( 'bafkrel' ) ),
+		] );
+
+		( $this->client )()->publish( new PublishRequest( $this->key, 'Read this', [], new LinkCard( 'https://news.example/old' ) ) );
+
+		expect( ( $this->embed )()['external']['uri'] )->toBe( 'https://news.example/old' )
+			->and( ( $this->embed )()['external']['thumb'] )->toBe( ( $this->blob )( 'bafkrel' )['blob'] );
+	} );
+
+	it( 'posts without the thumbnail when its upload is rate limited', function (): void {
+		Http::fake( [ 'pds.example/xrpc/com.atproto.repo.uploadBlob' => Http::response( [ 'error' => 'RateLimitExceeded' ], 429, [ 'ratelimit-reset' => (string) ( time() + 600 ) ] ) ] );
+
+		( $this->client )()->publish( new PublishRequest( $this->key, 'Read this', [], new LinkCard( 'https://news.example/story', 'A story', null, ( $this->image )() ) ) );
+
+		expect( ( $this->embed )()['external'] )->not->toHaveKey( 'thumb' );
+	} );
+
 	it( 'drops the thumbnail when its upload fails', function (): void {
 		Http::fake( [ 'pds.example/xrpc/com.atproto.repo.uploadBlob' => Http::response( [ 'error' => 'BlobTooLarge' ], 400 ) ] );
 
@@ -529,6 +632,7 @@ describe( 'deleting and reading', function (): void {
 		Http::fake( [
 			'pds.example/xrpc/com.atproto.server.getSession' => Http::response( [ 'did' => Bluesky::DID, 'handle' => Bluesky::HANDLE ] ),
 			'pds.example/xrpc/app.bsky.actor.getProfile*'    => Http::response( [ 'did' => Bluesky::DID, 'displayName' => 'Alice', 'avatar' => 'https://cdn.example/a.jpg' ] ),
+			'plc.directory/*'                                => Http::response( Bluesky::didDocument() ),
 		] );
 
 		$profile = ( $this->client )()->verifyAuth();
@@ -595,8 +699,8 @@ describe( 'refreshing', function (): void {
 	it( 'does not send the app password to a new PDS named by a did:web document', function (): void {
 		Http::fake( [
 			'pds.example/xrpc/com.atproto.server.refreshSession' => Http::response( [ 'error' => 'ExpiredToken' ], 400 ),
-			'web.example/.well-known/did.json'                  => Http::response( Bluesky::didDocument( 'did:web:web.example', pds: 'https://pds2.example' ) ),
-			'alice.example.com/*'                               => Http::response( '', 404 ),
+			'web.example/.well-known/did.json'                   => Http::response( Bluesky::didDocument( 'did:web:web.example', pds: 'https://pds2.example' ) ),
+			'alice.example.com/*'                                => Http::response( '', 404 ),
 		] );
 
 		$payload   = BlueskyAuthPayload::fromSession( 'did:web:web.example', Bluesky::PDS, 'abcd-efgh-ijkl-mnop', Bluesky::accessJwt(), Bluesky::refreshJwt() );

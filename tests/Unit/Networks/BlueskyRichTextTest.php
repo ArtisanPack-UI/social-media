@@ -66,3 +66,10 @@ it( 'skips a hashtag longer than 64 graphemes', function (): void {
 	expect( $facets )->toHaveCount( 1 )
 		->and( $facets[0]['features'][0]['tag'] )->toBe( str_repeat( 'a', 64 ) );
 } );
+
+it( 'gives a bare domain that starts with http a scheme, unlike @atproto/api', function (): void {
+	$built = ( new BlueskyRichText() )->build( 'try httpbin.org/get' );
+
+	expect( $built['text'] )->toBe( 'try httpbin.org/get' )
+		->and( $built['facets'][0]['features'][0]['uri'] )->toBe( 'https://httpbin.org/get' );
+} );

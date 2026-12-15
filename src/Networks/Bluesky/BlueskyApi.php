@@ -22,6 +22,7 @@ use ArtisanPackUI\SocialMedia\Networks\Http\SafeHttp;
 use ArtisanPackUI\SocialMedia\Networks\Http\UnsafeRequestException;
 use ArtisanPackUI\SocialMedia\Networks\Network;
 use ArtisanPackUI\SocialMedia\Networks\Support\RateLimitHeaders;
+use GuzzleHttp\Exception\TransferException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Str;
@@ -33,7 +34,7 @@ use Illuminate\Support\Str;
  * account's DID document (0001). Failures become the package's network exceptions:
  *
  * - A SafeHttp refusal is a non-retryable RejectedException, except an oversized response to a record write: that request was sent, so it's ambiguous.
- * - A connection failure or timeout is an AmbiguousException for a record write, and a retryable RejectedException otherwise.
+ * - A connection failure or timeout (Laravel's ConnectionException, or a Guzzle transfer exception from older Laravel 12 releases) is an AmbiguousException for a record write, and a retryable RejectedException otherwise.
  * - 429 is a RateLimitedException, timed from `ratelimit-reset` (epoch seconds) or `Retry-After`.
  * - 401, and a 400 whose XRPC error is a session error such as `ExpiredToken`, is an AuthenticationException.
  * - 408 and 5xx are ambiguous for a record write, and retryable otherwise.
@@ -171,7 +172,7 @@ class BlueskyApi
 			$response = $this->http->send( $method, $url, $options );
 		} catch ( UnsafeRequestException $exception ) {
 			throw $this->unsafe( $exception, $host, $operation, $posting );
-		} catch ( ConnectionException $exception ) {
+		} catch ( ConnectionException|TransferException $exception ) {
 			$message = __( 'The connection to :host failed or timed out.', [ 'host' => $host ] );
 			$context = [ 'host' => $host ];
 

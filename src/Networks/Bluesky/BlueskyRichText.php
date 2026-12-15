@@ -28,6 +28,10 @@ use ArtisanPackUI\SocialMedia\Networks\Support\GraphemeCounter;
  * The `bluesky` text counter measures shorten(), which is build()'s text, so
  * the measured text and the sent text can't drift apart.
  *
+ * One deliberate difference: `@atproto/api` leaves a bare domain that starts
+ * with `http`, such as `httpbin.org`, without a scheme, which isn't a valid
+ * facet URI. Here it gets `https://` like any other bare domain.
+ *
  * JavaScript's `\s` also matches U+FEFF, which PCRE's doesn't, so the patterns
  * add it. Its `\b` and `\d` are ASCII-only, so the patterns spell those out.
  *
@@ -294,7 +298,7 @@ class BlueskyRichText
 		foreach ( $this->matches( self::LINK_PATTERN, $text ) as $match ) {
 			[ $uri, $start ] = $match[2];
 
-			if ( ! str_starts_with( $uri, 'http' ) ) {
+			if ( ! str_starts_with( $uri, 'http://' ) && ! str_starts_with( $uri, 'https://' ) ) {
 				$domain = $match['domain'][0] ?? '';
 
 				if ( '' === $domain || ! BlueskyTlds::isValidDomain( $domain ) ) {

@@ -11,6 +11,7 @@ use ArtisanPackUI\SocialMedia\Models\SocialAccount;
 use ArtisanPackUI\SocialMedia\Models\SocialPost;
 use ArtisanPackUI\SocialMedia\Models\SocialPostTarget;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyAuthPayload;
+use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyClient;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyRecordKey;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\TxtResolver;
 use ArtisanPackUI\SocialMedia\Networks\Http\HostResolver;
@@ -132,15 +133,18 @@ it( 'asks for a reconnect when neither the refresh JWT nor the app password work
 } );
 
 it( 'retries an ambiguous post and finds it on the next attempt instead of posting twice', function (): void {
+	$target = ( $this->target )( 'Hello' );
+	$key    = $target->segments()->firstOrFail()->idempotency_key;
+
 	Http::fake( [
 		'pds.example/xrpc/com.atproto.repo.getRecord*'   => Http::sequence()
 			->push( [ 'error' => 'RecordNotFound' ], 400 )
 			->push( [ 'error' => 'RecordNotFound' ], 400 )
-			->push( [ 'uri' => 'at://' . Bluesky::DID . '/app.bsky.feed.post/x', 'cid' => 'bafylanded', 'value' => [ 'createdAt' => '2026-12-15T12:00:00.000Z' ] ] ),
+			->push( [ 'uri' => 'at://' . Bluesky::DID . '/app.bsky.feed.post/x', 'cid' => 'bafylanded', 'value' => [ 'createdAt' => '2026-12-15T12:00:00.000Z', BlueskyClient::KEY_FIELD => $key ] ] ),
 		'pds.example/xrpc/com.atproto.repo.createRecord' => Http::response( [ 'error' => 'InternalServerError' ], 503 ),
 	] );
 
-	$target = ( $this->run )( ( $this->target )( 'Hello' ) );
+	$target = ( $this->run )( $target );
 
 	expect( $target->status )->toBe( TargetStatus::Pending )
 		->and( $target->segments()->firstOrFail()->status )->toBe( SegmentStatus::Publishing );

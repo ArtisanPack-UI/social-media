@@ -25,6 +25,7 @@ use ArtisanPackUI\SocialMedia\Networks\Http\UnsafeRequestException;
 use ArtisanPackUI\SocialMedia\Support\ResolvedMedia;
 use DOMDocument;
 use DOMElement;
+use GuzzleHttp\Exception\TransferException;
 use GuzzleHttp\Psr7\Exception\MalformedUriException;
 use GuzzleHttp\Psr7\Uri;
 use GuzzleHttp\Psr7\UriResolver;
@@ -122,7 +123,7 @@ class BlueskyLinkCards
 	 * @param  BlueskyAuthPayload  $auth  The account's session, for the thumbnail upload.
 	 * @param  LinkCard            $card  The card from the target's preview.
 	 *
-	 * @throws AuthenticationException|RateLimitedException When the thumbnail upload hits a session or rate-limit error, which the post would hit too.
+	 * @throws AuthenticationException When the thumbnail upload hits a session error, which the post would hit too.
 	 *
 	 * @return array<string, mixed> The `app.bsky.embed.external` embed.
 	 */
@@ -167,7 +168,8 @@ class BlueskyLinkCards
 	 * Fetches a page and reads its title, description and image.
 	 *
 	 * Open Graph tags come first, then Twitter card tags, then the `<title>`
-	 * element and description meta tag.
+	 * element and description meta tag. A relative image URL is resolved
+	 * against the page's final URL, after redirects.
 	 *
 	 * @since 1.0.0
 	 *
@@ -181,7 +183,7 @@ class BlueskyLinkCards
 
 		try {
 			$response = $this->http->send( 'GET', $url, [ 'max_bytes' => self::PAGE_MAX_BYTES, 'headers' => [ 'Accept' => 'text/html,application/xhtml+xml' ] ] );
-		} catch ( UnsafeRequestException|ConnectionException ) {
+		} catch ( UnsafeRequestException|ConnectionException|TransferException ) {
 			return $none;
 		}
 
@@ -228,7 +230,7 @@ class BlueskyLinkCards
 		return [
 			'title'       => $this->nonEmpty( $meta['og:title'] ?? $meta['twitter:title'] ?? $title ),
 			'description' => $this->nonEmpty( $meta['og:description'] ?? $meta['twitter:description'] ?? $meta['description'] ?? null ),
-			'image'       => null === $image ? null : $this->absolute( $url, $image ),
+			'image'       => null === $image ? null : $this->absolute( (string) ( $response->effectiveUri() ?? $url ), $image ),
 		];
 	}
 
@@ -246,7 +248,7 @@ class BlueskyLinkCards
 	{
 		try {
 			$response = $this->http->send( 'GET', $url, [ 'max_bytes' => self::IMAGE_MAX_BYTES, 'headers' => [ 'Accept' => 'image/*' ] ] );
-		} catch ( UnsafeRequestException|ConnectionException ) {
+		} catch ( UnsafeRequestException|ConnectionException|TransferException ) {
 			return null;
 		}
 
@@ -314,17 +316,17 @@ class BlueskyLinkCards
 	 * @param  BlueskyAuthPayload  $auth       The account's session.
 	 * @param  PreparedMedia       $thumbnail  The thumbnail.
 	 *
-	 * @throws AuthenticationException|RateLimitedException When the PDS refuses the session or is rate limiting.
+	 * @throws AuthenticationException When the PDS refuses the session.
 	 *
-	 * @return array<string, mixed>|null The blob reference, or null when the upload failed otherwise.
+	 * @return array<string, mixed>|null The blob reference, or null when the upload failed otherwise, rate limits included: a thumbnail is optional.
 	 */
 	protected function upload( BlueskyAuthPayload $auth, PreparedMedia $thumbnail ): ?array
 	{
 		try {
 			return $this->uploader->upload( $auth, $thumbnail, ImagePreparer::THUMBNAIL_MAX_BYTES );
-		} catch ( AuthenticationException|RateLimitedException $exception ) {
+		} catch ( AuthenticationException $exception ) {
 			throw $exception;
-		} catch ( RejectedException ) {
+		} catch ( RateLimitedException|RejectedException ) {
 			return null;
 		}
 	}

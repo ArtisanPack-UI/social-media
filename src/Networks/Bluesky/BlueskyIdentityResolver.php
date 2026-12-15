@@ -17,6 +17,7 @@ use ArtisanPackUI\SocialMedia\Networks\Exceptions\RejectedException;
 use ArtisanPackUI\SocialMedia\Networks\Http\SafeHttp;
 use ArtisanPackUI\SocialMedia\Networks\Http\UnsafeRequestException;
 use ArtisanPackUI\SocialMedia\Networks\Network;
+use GuzzleHttp\Exception\TransferException;
 use Illuminate\Http\Client\ConnectionException;
 
 /**
@@ -27,7 +28,8 @@ use Illuminate\Http\Client\ConnectionException;
  * PLC directory (`social-media.bluesky.plc_url`) for `did:plc`, or from
  * `https://{host}/.well-known/did.json` for `did:web`. A handle only counts
  * when it's verified both ways: it resolves to the DID, and the DID document
- * lists it in `alsoKnownAs`. Every HTTP request goes through SafeHttp, since
+ * lists it in `alsoKnownAs`. Only the document's first valid `at://` entry
+ * is its claimed handle, as the atproto spec says; later entries are ignored. Every HTTP request goes through SafeHttp, since
  * handle and `did:web` hosts are user-supplied.
  *
  * @package    ArtisanPack_UI
@@ -160,15 +162,16 @@ class BlueskyIdentityResolver
 			throw $this->rejected( __( 'That is not a valid Bluesky handle.' ), 'resolveHandle' );
 		}
 
-		$did = $this->handleToDid( $normalized );
+		$transient = false;
+		$did       = $this->handleToDid( $normalized, $transient );
 
 		if ( null === $did ) {
-			throw $this->rejected( __( 'The handle :handle could not be resolved.', [ 'handle' => $normalized ] ), 'resolveHandle', [ 'handle' => $normalized ] );
+			throw $this->rejected( __( 'The handle :handle could not be resolved.', [ 'handle' => $normalized ] ), 'resolveHandle', [ 'handle' => $normalized ], $transient );
 		}
 
-		[ $aliases, $pdsUrl ] = $this->didDocument( $did, 'resolveHandle' );
+		[ $claimed, $pdsUrl ] = $this->didDocument( $did, 'resolveHandle' );
 
-		if ( ! in_array( $normalized, $aliases, true ) ) {
+		if ( $claimed !== $normalized ) {
 			throw $this->rejected(
 				__( 'The handle :handle is not claimed by the account it points to.', [ 'handle' => $normalized ] ),
 				'resolveHandle',
@@ -196,16 +199,9 @@ class BlueskyIdentityResolver
 			throw $this->rejected( __( 'That is not a valid Bluesky DID.' ), 'resolveDid' );
 		}
 
-		[ $aliases, $pdsUrl ] = $this->didDocument( $did, 'resolveDid' );
-		$handle               = null;
-
-		foreach ( $aliases as $alias ) {
-			if ( $this->handleToDid( $alias ) === $did ) {
-				$handle = $alias;
-
-				break;
-			}
-		}
+		[ $claimed, $pdsUrl ] = $this->didDocument( $did, 'resolveDid' );
+		$transient            = false;
+		$handle               = null !== $claimed && $this->handleToDid( $claimed, $transient ) === $did ? $claimed : null;
 
 		return new BlueskyIdentity( $did, $handle, $pdsUrl );
 	}
@@ -215,13 +211,15 @@ class BlueskyIdentityResolver
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param  string  $handle  The normalized handle.
+	 * @param  string  $handle     The normalized handle.
+	 * @param  bool    $transient  Set to whether the well-known lookup failed in a way that may pass, such as a timeout, 429 or 5xx.
 	 *
 	 * @return string|null The DID, or null when neither method gives exactly one.
 	 */
-	protected function handleToDid( string $handle ): ?string
+	protected function handleToDid( string $handle, bool &$transient ): ?string
 	{
-		$dids = [];
+		$transient = false;
+		$dids      = [];
 
 		foreach ( $this->dns->lookup( '_atproto.' . $handle ) as $record ) {
 			if ( str_starts_with( $record, 'did=' ) && static::isDid( substr( $record, 4 ) ) ) {
@@ -239,7 +237,17 @@ class BlueskyIdentityResolver
 
 		try {
 			$response = $this->http->send( 'GET', 'https://' . $handle . '/.well-known/atproto-did', [ 'max_bytes' => self::WELL_KNOWN_MAX_BYTES ] );
-		} catch ( UnsafeRequestException|ConnectionException ) {
+		} catch ( UnsafeRequestException ) {
+			return null;
+		} catch ( ConnectionException|TransferException ) {
+			$transient = true;
+
+			return null;
+		}
+
+		if ( 429 === $response->status() || $response->serverError() ) {
+			$transient = true;
+
 			return null;
 		}
 
@@ -258,7 +266,7 @@ class BlueskyIdentityResolver
 	 *
 	 * @throws RejectedException When the document can't be read, is for another DID, or names no usable PDS.
 	 *
-	 * @return array{0: list<string>, 1: string} The normalized `at://` handles from `alsoKnownAs`, and the PDS URL.
+	 * @return array{0: string|null, 1: string} The claimed handle (see claimedHandle()), and the PDS URL.
 	 */
 	protected function didDocument( string $did, string $operation ): array
 	{
@@ -270,7 +278,7 @@ class BlueskyIdentityResolver
 			$response = $this->http->send( 'GET', $url, [ 'max_bytes' => self::DID_DOCUMENT_MAX_BYTES, 'headers' => [ 'Accept' => 'application/did+ld+json, application/json' ] ] );
 		} catch ( UnsafeRequestException $exception ) {
 			throw $this->rejected( $exception->getMessage(), $operation, [ 'did' => $did, 'reason' => $exception->reason ] );
-		} catch ( ConnectionException ) {
+		} catch ( ConnectionException|TransferException ) {
 			throw $this->rejected( __( 'The DID document for :did could not be fetched.', [ 'did' => $did ] ), $operation, [ 'did' => $did ], true );
 		}
 
@@ -289,33 +297,37 @@ class BlueskyIdentityResolver
 			throw $this->rejected( __( 'The DID document for :did is not valid.', [ 'did' => $did ] ), $operation, [ 'did' => $did ] );
 		}
 
-		return [ $this->aliases( $document ), $this->pdsUrl( $document, $did, $operation ) ];
+		return [ $this->claimedHandle( $document ), $this->pdsUrl( $document, $did, $operation ) ];
 	}
 
 	/**
-	 * Reads the handles a DID document claims.
+	 * Reads the handle a DID document claims: its first valid `at://` entry in `alsoKnownAs`.
+	 *
+	 * Entries are validated as written, without the trimming and `@`
+	 * stripping applied to handles people type, and an invalid one is skipped.
+	 * Entries after the first valid one are ignored.
 	 *
 	 * @since 1.0.0
 	 *
 	 * @param  array<array-key, mixed>  $document  The document.
 	 *
-	 * @return list<string> The valid handles, normalized, in document order.
+	 * @return string|null The lowercased handle, or null when there's none.
 	 */
-	protected function aliases( array $document ): array
+	protected function claimedHandle( array $document ): ?string
 	{
-		$handles = [];
-
 		foreach ( is_array( $document['alsoKnownAs'] ?? null ) ? $document['alsoKnownAs'] : [] as $alias ) {
-			if ( is_string( $alias ) && str_starts_with( $alias, 'at://' ) ) {
-				$handle = static::normalizeHandle( substr( $alias, 5 ) );
+			if ( ! is_string( $alias ) || ! str_starts_with( $alias, 'at://' ) ) {
+				continue;
+			}
 
-				if ( null !== $handle ) {
-					$handles[] = $handle;
-				}
+			$handle = strtolower( substr( $alias, 5 ) );
+
+			if ( static::normalizeHandle( $handle ) === $handle ) {
+				return $handle;
 			}
 		}
 
-		return array_values( array_unique( $handles ) );
+		return null;
 	}
 
 	/**

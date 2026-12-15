@@ -26,7 +26,10 @@ use InvalidArgumentException;
  * - clock id: the low 10 bits of `rand_b`
  *
  * The same segment always gets the same key, so a retried `createRecord` can't
- * create a second post, and keys stay in time order.
+ * create a second post, and keys stay in time order. Two UUIDs made in the
+ * same millisecond can still derive the same key, so callers walk a short,
+ * fixed sequence of keys (`$probe` 0, 1, 2…, each a microsecond later) and
+ * check whose record holds each one.
  *
  * @package    ArtisanPack_UI
  * @subpackage SocialMedia
@@ -59,12 +62,13 @@ final class BlueskyRecordKey
 	 * @since 1.0.0
 	 *
 	 * @param  string  $idempotencyKey  The segment's UUIDv7 idempotency key.
+	 * @param  int     $probe           Which key in the sequence: 0 for the derived key, then each a microsecond later.
 	 *
-	 * @throws InvalidArgumentException When the key isn't a UUIDv7.
+	 * @throws InvalidArgumentException When the key isn't a UUIDv7, or the probe is negative.
 	 *
 	 * @return string The TID.
 	 */
-	public static function fromIdempotencyKey( string $idempotencyKey ): string
+	public static function fromIdempotencyKey( string $idempotencyKey, int $probe = 0 ): string
 	{
 		$hex = strtolower( str_replace( '-', '', $idempotencyKey ) );
 
@@ -72,11 +76,15 @@ final class BlueskyRecordKey
 			throw new InvalidArgumentException( 'A Bluesky record key needs a UUIDv7 idempotency key.' );
 		}
 
+		if ( $probe < 0 ) {
+			throw new InvalidArgumentException( 'A record key probe cannot be negative.' );
+		}
+
 		$milliseconds = (int) hexdec( substr( $hex, 0, 12 ) );
 		$randA        = (int) hexdec( substr( $hex, 13, 3 ) );
 		$clockId      = (int) hexdec( substr( $hex, -3 ) ) & 0x3FF;
 
-		return self::encode( $milliseconds * 1000 + $randA % 1000, $clockId );
+		return self::encode( $milliseconds * 1000 + $randA % 1000 + $probe, $clockId );
 	}
 
 	/**

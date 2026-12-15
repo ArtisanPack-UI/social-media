@@ -118,6 +118,51 @@ describe( 'resolving handles', function (): void {
 		Http::assertNothingSent();
 	} )->with( [ 'no dot' => [ 'alice' ], 'email' => [ 'alice@example.com' ], 'reserved TLD' => [ 'alice.local' ], 'empty' => [ '' ], 'leading hyphen' => [ '-alice.example.com' ] ] );
 
+	it( 'reports a well-known lookup that may pass later as retryable', function ( Closure $response ): void {
+		$this->dns->records = [];
+
+		Http::fake( [ 'alice.example.com/.well-known/atproto-did' => $response ] );
+
+		$exception = ( $this->failure )( fn () => ( $this->auth )()->resolveHandle( Bluesky::HANDLE ) );
+
+		expect( $exception->getMessage() )->toContain( 'could not be resolved' )
+			->and( $exception->retryable )->toBeTrue();
+	} )->with( [
+		'timeout' => fn () => fn () => throw new Illuminate\Http\Client\ConnectionException( 'timed out' ),
+		'503'     => fn () => fn () => Http::response( 'down', 503 ),
+		'429'     => fn () => fn () => Http::response( 'slow down', 429 ),
+	] );
+
+	it( 'uses only the document\'s first valid handle claim, validated as written', function (): void {
+		$this->dns->records = [
+			'_atproto.' . Bluesky::HANDLE => [ 'did=' . Bluesky::DID ],
+			'_atproto.new.example.com'    => [ 'did=' . Bluesky::DID ],
+		];
+
+		Http::fake( [ 'plc.directory/*' => Http::sequence()
+			->push( Bluesky::didDocument( handles: [ '@old.example.com', 'new.example.com' ] ) )
+			->push( Bluesky::didDocument( handles: [ Bluesky::HANDLE, 'new.example.com' ] ) )
+			->push( Bluesky::didDocument( handles: [ Bluesky::HANDLE, 'new.example.com' ] ) ) ] );
+
+		$skipsInvalid = app( BlueskyIdentityResolver::class )->resolveDid( Bluesky::DID );
+		$firstOnly    = app( BlueskyIdentityResolver::class )->resolveDid( Bluesky::DID );
+
+		expect( $skipsInvalid->handle )->toBe( 'new.example.com' )
+			->and( $firstOnly->handle )->toBe( Bluesky::HANDLE )
+			->and( ( $this->failure )( fn () => ( $this->auth )()->resolveHandle( 'new.example.com' ) )->getMessage() )->toContain( 'not claimed' );
+	} );
+
+	it( 'leaves the handle unverified when the first claim does not point back, even if a later one does', function (): void {
+		$this->dns->records = [ '_atproto.new.example.com' => [ 'did=' . Bluesky::DID ] ];
+
+		Http::fake( [
+			'plc.directory/*'     => Http::response( Bluesky::didDocument( handles: [ Bluesky::HANDLE, 'new.example.com' ] ) ),
+			'alice.example.com/*' => Http::response( '', 404 ),
+		] );
+
+		expect( app( BlueskyIdentityResolver::class )->resolveDid( Bluesky::DID )->handle )->toBeNull();
+	} );
+
 	it( 'refuses a PDS on a private address', function (): void {
 		Http::fake( [ 'plc.directory/*' => Http::response( Bluesky::didDocument( pds: 'https://internal.example' ) ) ] );
 
