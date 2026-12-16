@@ -27,6 +27,7 @@ use Closure;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\Query\JoinClause;
 use InvalidArgumentException;
 
@@ -107,9 +108,9 @@ class MetricsAggregator
 			return [];
 		}
 
-		$ids       = $models->modelKeys();
-		$endpoints = $this->followerEndpoints( $ids, $period );
-		$postsSent = $this->postsSent( $ids, $period );
+		$scope     = null === $accounts ? $this->accountScope( null ) : array_map( 'intval', $models->modelKeys() );
+		$endpoints = $this->followerEndpoints( $scope, $period );
+		$postsSent = $this->postsSent( $scope, $period );
 		$summaries = [];
 
 		foreach ( $models as $account ) {
@@ -156,10 +157,10 @@ class MetricsAggregator
 		}
 
 		$series = array_fill_keys( $ids, [] );
-		$rows   = SocialAccountMetric::query()
+		$query  = SocialAccountMetric::query()
 			->toBase()
-			->select( [ 'social_account_id', 'date', 'followers' ] )
-			->whereIn( 'social_account_id', $ids )
+			->select( [ 'social_account_id', 'date', 'followers' ] );
+		$rows   = $this->whereAccount( $query, 'social_account_id', null === $accounts ? $this->accountScope( null ) : $ids )
 			->whereBetween( 'date', [ $period->start->format( UtcDate::FORMAT ), $period->end->format( UtcDate::FORMAT ) ] )
 			->whereNotNull( 'followers' )
 			->orderBy( 'social_account_id' )
@@ -192,9 +193,9 @@ class MetricsAggregator
 	 */
 	public function topPosts( Period $period, int $limit = 10, ?iterable $accounts = null ): array
 	{
-		$ids = $this->accountIds( $accounts );
+		$scope = $this->accountScope( $accounts );
 
-		if ( [] === $ids ) {
+		if ( [] === $scope ) {
 			return [];
 		}
 
@@ -202,8 +203,8 @@ class MetricsAggregator
 		$metrics = Tables::TARGET_METRICS;
 		$query   = SocialPostTarget::query()
 			->select( $targets . '.*' )
-			->join( $metrics, $metrics . '.social_post_target_id', '=', $targets . '.id' )
-			->whereIn( $targets . '.social_account_id', $ids )
+			->join( $metrics, $metrics . '.social_post_target_id', '=', $targets . '.id' );
+		$query   = $this->whereAccount( $query, $targets . '.social_account_id', $scope )
 			->where( $targets . '.published_at', '>=', $period->startsAt() )
 			->where( $targets . '.published_at', '<', $period->endsBefore() )
 			->orderByDesc( $metrics . '.engagement' )
@@ -283,12 +284,12 @@ class MetricsAggregator
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param  list<int>  $ids     The account ids.
-	 * @param  Period     $period  The UTC days.
+	 * @param  Closure|list<int>  $scope   The account ids, or a subquery that selects them. See accountScope().
+	 * @param  Period             $period  The UTC days.
 	 *
 	 * @return array<int, array{date: CarbonImmutable|null, followers: int|null, before: int|null, first: int|null}> The endpoints, keyed by account id. Accounts without a snapshot are left out.
 	 */
-	protected function followerEndpoints( array $ids, Period $period ): array
+	protected function followerEndpoints( Closure|array $scope, Period $period ): array
 	{
 		$table      = Tables::ACCOUNT_METRICS;
 		$connection = ( new SocialAccountMetric() )->getConnection();
@@ -300,8 +301,8 @@ class MetricsAggregator
 			->select( 'social_account_id' )
 			->selectRaw( sprintf( 'max(%s) as latest_date', $date ) )
 			->selectRaw( sprintf( 'max(case when %1$s < ? then %1$s end) as before_date', $date ), [ $start ] )
-			->selectRaw( sprintf( 'min(case when %1$s >= ? then %1$s end) as first_date', $date ), [ $start ] )
-			->whereIn( 'social_account_id', $ids )
+			->selectRaw( sprintf( 'min(case when %1$s >= ? then %1$s end) as first_date', $date ), [ $start ] );
+		$edges = $this->whereAccount( $edges, 'social_account_id', $scope )
 			->where( 'date', '<=', $period->end->format( UtcDate::FORMAT ) )
 			->whereNotNull( 'followers' )
 			->groupBy( 'social_account_id' );
@@ -374,20 +375,20 @@ class MetricsAggregator
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param  list<int>  $ids     The account ids.
-	 * @param  Period     $period  The UTC days.
+	 * @param  Closure|list<int>  $scope   The account ids, or a subquery that selects them. See accountScope().
+	 * @param  Period             $period  The UTC days.
 	 *
 	 * @return array<int, int> The counts, keyed by account id. Accounts with none are left out.
 	 */
-	protected function postsSent( array $ids, Period $period ): array
+	protected function postsSent( Closure|array $scope, Period $period ): array
 	{
 		$counts = [];
 
-		$rows = SocialPostTarget::query()
+		$query = SocialPostTarget::query()
 			->toBase()
 			->select( 'social_account_id' )
-			->selectRaw( 'count(*) as aggregate' )
-			->whereIn( 'social_account_id', $ids )
+			->selectRaw( 'count(*) as aggregate' );
+		$rows  = $this->whereAccount( $query, 'social_account_id', $scope )
 			->where( 'published_at', '>=', $period->startsAt() )
 			->where( 'published_at', '<', $period->endsBefore() )
 			->groupBy( 'social_account_id' )
@@ -444,6 +445,56 @@ class MetricsAggregator
 		}
 
 		return $this->idsOf( $accounts );
+	}
+
+	/**
+	 * Gets the accounts to read as a filter that binds no parameter per account.
+	 *
+	 * For every account, a subquery that selects the ids of those that aren't
+	 * disconnected, so the database never receives a long id list. Otherwise
+	 * the validated ids, which whereAccount() inlines as integers.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  iterable<int|SocialAccount>|null  $accounts  The accounts, or null for every account that isn't disconnected.
+	 *
+	 * @throws InvalidArgumentException When an account isn't an account or an id.
+	 *
+	 * @return Closure|list<int> The subquery, or the ids.
+	 */
+	protected function accountScope( ?iterable $accounts ): Closure|array
+	{
+		if ( null !== $accounts ) {
+			return $this->idsOf( $accounts );
+		}
+
+		return static function ( QueryBuilder $query ): void {
+			$query->select( 'id' )
+				->from( Tables::ACCOUNTS )
+				->where( 'status', '!=', AccountStatus::Disconnected->value );
+		};
+	}
+
+	/**
+	 * Limits a query to the accounts in a scope.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @template TQuery of Builder|QueryBuilder
+	 *
+	 * @param  TQuery             $query   The query.
+	 * @param  string             $column  The account id column.
+	 * @param  Closure|list<int>  $scope   The output of accountScope().
+	 *
+	 * @return TQuery The query.
+	 */
+	protected function whereAccount( Builder|QueryBuilder $query, string $column, Closure|array $scope ): Builder|QueryBuilder
+	{
+		if ( is_array( $scope ) ) {
+			return $query->whereIntegerInRaw( $column, $scope );
+		}
+
+		return $query->whereIn( $column, $scope );
 	}
 
 	/**

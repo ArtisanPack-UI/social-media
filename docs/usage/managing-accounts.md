@@ -29,6 +29,8 @@ $needsAttention = SocialAccount::query()
 	->get( [ 'id', 'network', 'handle', 'status_message' ] );
 ```
 
+> **Note:** Every string the package returns is plain text. Profile fields such as `display_name` and `handle` come from the network, and `status_message` can include the network's own error text, so treat them as untrusted. Print them with `{{ }}` in Blade and `x-text` or `textContent` in JavaScript, never `{!! !!}`, `x-html` or `innerHTML`. Links such as `avatar_url` and `profile_url` are already limited to http(s) URLs.
+
 ## The daily check
 
 Schedule `social-media:refresh-accounts` once a day. See [Queue and scheduler](../installation/queue-and-scheduler.md).

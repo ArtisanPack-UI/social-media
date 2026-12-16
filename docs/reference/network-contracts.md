@@ -281,7 +281,7 @@ $text = new TextLimits( counter: AcmeTextCounter::class, unit: TextUnit::Graphem
 
 `ArtisanPackUI\SocialMedia\Networks\Capabilities\Violation` · `final readonly` · implements `JsonSerializable`
 
-One way content breaks a network's limits. The code is a stable string to switch on; the message is translated and ready to display.
+One way content breaks a network's limits. The code is a stable string to switch on; the message is translated in the locale active when it was created. See [Translations](../installation/translations.md).
 
 **Since:** 1.0.0
 
@@ -300,6 +300,7 @@ One way content breaks a network's limits. The code is a stable string to switch
 | `ALT_TEXT_TOO_LONG` | `alt_text_too_long` | An item's alt text is too long. |
 | `THREAD_UNSUPPORTED` | `thread_unsupported` | The target is a thread and the network doesn't support threads. |
 | `LINK_CARD_DROPPED` | `link_card_dropped` | The link preview won't show because the post has images. Informational: it doesn't block. |
+| `ALT_TEXT_MISSING` | `alt_text_missing` | An image has no alt text from the segment or the media resolver, on a network that supports alt text. `index` is the media index. Reported only by `validateMedia()`. Informational: it doesn't block. |
 
 | Member | Type | Description |
 |---|---|---|
@@ -315,7 +316,8 @@ One way content breaks a network's limits. The code is a stable string to switch
 | `__construct( string $code, string $message, ?int $segment = null, ?int $index = null, ?int $limit = null, ?int $actual = null )` | | Creates a violation with your own message. |
 | `static make( string $code, ?int $segment = null, ?int $index = null, ?int $limit = null, ?int $actual = null ): self` | `self` | Creates a violation with the package's message for its code. |
 | `forSegment( int $segment ): self` | `self` | A copy that belongs to a segment. |
-| `isBlocking(): bool` | `bool` | Whether it blocks the target. Only `link_card_dropped` doesn't. |
+| `describe(): string` | `string` | The message with the 1-based post it belongs to, such as `Post 3: The text is 320 characters long. The limit is 300.`, for a thread. A violation without a segment returns the bare message. Skip reasons for a thread are built from it. |
+| `isBlocking(): bool` | `bool` | Whether it blocks the target. Only `link_card_dropped` and `alt_text_missing` don't. |
 | `toArray(): array` | `array` | `code`, `message`, `segment`, `index`, `limit`, `actual`. |
 | `jsonSerialize(): array` | `array` | The same as `toArray()`. |
 
@@ -336,7 +338,7 @@ Checks a target's content against its network's capabilities, at compose time an
 |---|---|---|
 | `validateTarget( SocialPostTarget $target ): array` | `list<Violation>` | Checks a saved target with its account's capabilities. Violations carry each segment's saved position. Throws `UnknownNetworkException` or `InvalidNetworkDriverException` when the account's driver is missing or invalid. |
 | `validate( NetworkCapabilities $capabilities, array $segments, bool $hasLink = false ): array` | `list<Violation>` | Checks content that may not be saved yet. `$segments` is a list of bodies, or of `['body' => …, 'media' => […]]` arrays. Thread support comes first, then each segment's violations, then the link card. No segments at all is `text_empty`. |
-| `validateMedia( NetworkCapabilities $capabilities, array $segments ): array` | `list<Violation>` | Resolves every image and checks it can be brought under the network's limits. It reads the files, so run it on save rather than on every keystroke. |
+| `validateMedia( NetworkCapabilities $capabilities, array $segments ): array` | `list<Violation>` | Resolves every image and checks it can be brought under the network's limits. It reads the files, so run it on save rather than on every keystroke. It also reports a non-blocking `alt_text_missing` for each image without alt text. |
 | `validateSegment( NetworkCapabilities $capabilities, string $body, ?array $media = null, int $position = 0 ): array` | `list<Violation>` | Checks one segment's text and media. |
 
 ```php

@@ -12,7 +12,7 @@ The classes that sync, read and prune account and post metrics. They live in the
 
 `ArtisanPackUI\SocialMedia\Metrics\MetricsAggregator`
 
-Read-side rollups for analytics pages and dashboard widgets. Get it with `SocialMedia::metrics()` or from the container. Every method reads the package's own tables and never calls a network, so the numbers are as fresh as the last `social-media:sync-metrics` run. Each method runs a fixed number of indexed queries, however many accounts there are.
+Read-side rollups for analytics pages and dashboard widgets. Get it with `SocialMedia::metrics()` or from the container. Every method reads the package's own tables and never calls a network, so the numbers are as fresh as the last `social-media:sync-metrics` run. Each method runs a fixed number of indexed queries, however many accounts there are. Without an account list, the accounts are filtered with a subquery, and an explicit list of ids is inlined as integers, so neither runs into a database's limit on bound parameters.
 
 A target counts as published by its `published_at`. Methods that take `$accounts` accept an iterable of `SocialAccount` models or positive integer ids, and throw `InvalidArgumentException` for anything else. Null reads every account that isn't `disconnected`.
 
@@ -143,7 +143,7 @@ A count the network doesn't report, or that hasn't synced yet, is `null`, never 
 | Property | Type | Description |
 |---|---|---|
 | `$date` | `CarbonImmutable` | The UTC day, at midnight. |
-| `$followers` | `int` | The followers at that day's latest sync. |
+| `$followers` | `int` | The followers at that day's latest sync that reported them. |
 
 ## `TopPost`
 

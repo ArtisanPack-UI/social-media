@@ -110,7 +110,8 @@ class ContentValidator
 	 * composer saves or schedules, not on every keystroke. It reports
 	 * `media_resolver_missing`, `media_not_found`, `media_type_unsupported`,
 	 * `media_too_large`, and problems with the resolver's default alt text.
-	 * Items that aren't images are left to validate().
+	 * It also reports a non-blocking `alt_text_missing` for each image left
+	 * without alt text. Items that aren't images are left to validate().
 	 *
 	 * @since 1.0.0
 	 *

@@ -94,6 +94,8 @@ $violations = SocialMedia::validator()->validateMedia( $capabilities, [
 
 It reports `media_resolver_missing`, `media_not_found`, `media_type_unsupported`, `media_too_large`, and problems with the resolver's default alt text. Because it reads and may resize the files, run it when the user saves or schedules, not on every keystroke.
 
+It also reports `alt_text_missing` for each image that ends up with no alt text, from the segment or the resolver, on a network that supports alt text. That violation doesn't block the post, so the image is still sent without a description. Show it as a prompt next to the image, so the editor can describe it for people using screen readers.
+
 ## Images and link cards
 
 On Bluesky, a post can show images or a link card, not both. When the first segment has images, the card is dropped and validation reports `link_card_dropped`, which doesn't block the post. Tumblr sends both. Mastodon builds its own preview from the URL in the text.

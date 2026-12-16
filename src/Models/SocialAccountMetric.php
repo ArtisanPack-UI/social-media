@@ -28,7 +28,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * One account's follower, following and post counts on one UTC day.
  *
  * `social-media:sync-metrics` writes the day's row with record(), so a day
- * holds the counts from its latest sync. A count the network doesn't report
+ * holds the counts from its latest sync that reported them. A count the network doesn't report
  * is `null`, never 0.
  *
  * @package    ArtisanPack_UI
@@ -106,7 +106,8 @@ class SocialAccountMetric extends Model
 	 * Stores an account's counts as its snapshot for the UTC day they were captured on.
 	 *
 	 * Upserts on (`social_account_id`, `date`), so syncing again the same day
-	 * replaces the day's counts instead of adding a row. The row is read back
+	 * replaces the day's counts instead of adding a row. A count the network
+	 * doesn't report keeps the value already stored for that day. The row is read back
 	 * from the write connection, so a lagging replica can't return a stale one.
 	 *
 	 * @since 1.0.0
@@ -128,10 +129,19 @@ class SocialAccountMetric extends Model
 			'captured_at'       => $capturedAt,
 		] );
 
+		$reported = array_keys( array_filter(
+			[
+				'followers' => $snapshot->getAttributes()['followers'],
+				'following' => $snapshot->getAttributes()['following'],
+				'posts'     => $snapshot->getAttributes()['posts'],
+			],
+			static fn ( mixed $value ): bool => null !== $value,
+		) );
+
 		static::query()->upsert(
 			[ $snapshot->getAttributes() ],
 			static::UNIQUE_BY,
-			[ 'followers', 'following', 'posts', 'captured_at' ],
+			[ ...$reported, 'captured_at' ],
 		);
 
 		return static::query()

@@ -10,6 +10,7 @@ use ArtisanPackUI\SocialMedia\Jobs\PublishToTarget;
 use ArtisanPackUI\SocialMedia\Media\ImagePreparer;
 use ArtisanPackUI\SocialMedia\Models\SocialPostTarget;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyCapabilities;
+use ArtisanPackUI\SocialMedia\Networks\Capabilities\Violation;
 use ArtisanPackUI\SocialMedia\Networks\Data\PreparedMedia;
 use ArtisanPackUI\SocialMedia\Publishing\TargetSender;
 use ArtisanPackUI\SocialMedia\Support\ResolvedMedia;
@@ -106,6 +107,20 @@ it( 'sends each segment\'s images, prepared for the network, and deletes the tem
 		->and( file_exists( $kept ) )->toBeTrue();
 } );
 
+it( 'publishes an image without alt text, which validation only reports as advice', function (): void {
+	$path           = imageFixture( 10, 10 );
+	$this->resolved = [ 'bare' => fn (): ResolvedMedia => resolvedFixture( $path ) ];
+
+	$target = publishingTarget();
+	whileEditable( $target, fn () => $target->setSegments( [ [ 'body' => 'Look', 'media' => [ imageItem( 'bare' ) ] ] ] ) );
+
+	$violations = SocialMedia::validator()->validateMedia( BlueskyCapabilities::make(), [ [ 'body' => 'Look', 'media' => [ imageItem( 'bare' ) ] ] ] );
+
+	expect( array_map( static fn ( Violation $violation ): string => $violation->code, $violations ) )->toBe( [ Violation::ALT_TEXT_MISSING ] )
+		->and( runMediaTarget( $target )->status )->toBe( TargetStatus::Published )
+		->and( $this->fake->posts()[0]->request->media[0]->altText )->toBeNull();
+} );
+
 it( 'skips a target whose image no longer exists', function (): void {
 	$target = publishingTarget();
 	whileEditable( $target, fn () => $target->setSegments( [ 'First', [ 'body' => 'Look', 'media' => [ imageItem( 'gone' ) ] ] ] ) );
@@ -113,7 +128,20 @@ it( 'skips a target whose image no longer exists', function (): void {
 	expect( runMediaTarget( $target ) )
 		->status->toBe( TargetStatus::Skipped )
 		->error_kind->toBe( TargetErrorKind::Rejected )
-		->error->toBe( 'Image 1 can\'t be found. It may have been deleted.' );
+		->error->toBe( 'Post 2: Image 1 can\'t be found. It may have been deleted.' );
+
+	$this->fake->assertNothingPosted();
+} );
+
+it( 'names each post of a thread in its skip reason, and keeps the same problem in different posts', function (): void {
+	$long   = str_repeat( 'a', 320 );
+	$target = publishingTarget();
+	whileEditable( $target, fn () => $target->setSegments( [ $long, 'Fine', $long ] ) );
+
+	$error = runMediaTarget( $target )->error;
+
+	expect( $target->fresh()->status )->toBe( TargetStatus::Skipped )
+		->and( $error )->toBe( 'Post 1: The text is 320 characters long. The limit is 300. Post 3: The text is 320 characters long. The limit is 300.' );
 
 	$this->fake->assertNothingPosted();
 } );

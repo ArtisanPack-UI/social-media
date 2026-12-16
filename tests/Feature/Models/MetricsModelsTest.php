@@ -37,6 +37,20 @@ describe( 'account snapshots', function (): void {
 			->and( $snapshot->captured_at->toDateTimeString() )->toBe( '2026-12-15 23:00:00' );
 	} );
 
+	it( 'keeps the day\'s earlier count when a later sync doesn\'t report it', function (): void {
+		$account = SocialAccount::factory()->create();
+
+		SocialAccountMetric::record( $account, new AccountMetrics( followers: 50, following: 2, posts: 8 ), CarbonImmutable::parse( '2026-12-15 01:00:00', 'UTC' ) );
+		$snapshot = SocialAccountMetric::record( $account, new AccountMetrics( followers: null, following: 3, posts: 9 ), CarbonImmutable::parse( '2026-12-15 02:00:00', 'UTC' ) );
+
+		expect( SocialAccountMetric::query()->count() )->toBe( 1 )
+			->and( $snapshot )
+			->followers->toBe( 50 )
+			->following->toBe( 3 )
+			->posts->toBe( 9 )
+			->and( $snapshot->captured_at->toDateTimeString() )->toBe( '2026-12-15 02:00:00' );
+	} );
+
 	it( 'uses the UTC day, whatever the time zone of the capture time', function (): void {
 		config( [ 'app.timezone' => 'America/New_York' ] );
 		$account = SocialAccount::factory()->create();

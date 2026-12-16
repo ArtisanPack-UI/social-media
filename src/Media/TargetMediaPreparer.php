@@ -105,7 +105,7 @@ class TargetMediaPreparer
 	 * @param  NetworkCapabilities                $capabilities  The network's capabilities.
 	 * @param  array<int, list<mixed>>            $segments      Each segment's media items, by position.
 	 *
-	 * @return list<Violation> One violation per image that can't be used. Without a resolver, a single `media_resolver_missing`.
+	 * @return list<Violation> One violation per image that can't be used, and a non-blocking `alt_text_missing` per usable image without alt text on a network that supports it. Without a resolver, a single `media_resolver_missing`.
 	 */
 	public function validate( NetworkCapabilities $capabilities, array $segments ): array
 	{
@@ -120,7 +120,11 @@ class TargetMediaPreparer
 				$scratch = new PreparedTargetMedia();
 
 				try {
-					$this->prepareItem( $capabilities, $item, $position, $index, $scratch );
+					$media = $this->prepareItem( $capabilities, $item, $position, $index, $scratch );
+
+					if ( $capabilities->supports( Feature::ALT_TEXT ) && ( null === $media->altText || '' === trim( $media->altText ) ) ) {
+						$violations[] = Violation::make( Violation::ALT_TEXT_MISSING, $position, $index );
+					}
 				} catch ( MediaPreparationException $exception ) {
 					$violations[] = $exception->violation;
 

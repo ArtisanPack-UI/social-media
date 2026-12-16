@@ -20,7 +20,7 @@ The classes that turn templates into per-network drafts, and the contract your a
 |---|---|---|
 | `VARIABLES` | `const list<string>` | The variables every template can use: `[ 'title', 'url', 'excerpt', 'site' ]`. |
 | `DEFAULT_TEMPLATE` | `const string` | `{title} {url}`, used when neither the call nor the config gives a template. |
-| `__construct( NetworkRegistry $networks, Repository $config )` | | Created by the container. |
+| `__construct( NetworkRegistry $networks )` | | Created by the container. The templates and `app.name` are read from the config at render time, so a per-request config (such as a tenant's name under Octane) is used. |
 | `filter( Closure $filter )` | `static` | Adds a filter, `fn ( string $text, RenderContext $context ): string`, that every draft passes through before it's measured. Filters run in the order they were added. |
 | `forgetFilters()` | `static` | Removes every filter. |
 | `render( iterable $targets, array $variables, ?string $template = null, array $templates = [], bool $hasMedia = false )` | `list<RenderedDraft>` | Renders a draft for each target, in order. |

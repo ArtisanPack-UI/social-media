@@ -17,6 +17,7 @@ it( 'builds a translated message for every code', function ( string $code, array
 	'alt text too long'   => [ Violation::ALT_TEXT_TOO_LONG, [ 'index' => 1, 'limit' => 1500, 'actual' => 1600 ], 'The alt text for image 2 is 1600 characters long. The limit is 1500.' ],
 	'thread unsupported'  => [ Violation::THREAD_UNSUPPORTED, [], 'This network doesn\'t support threads. Combine the posts into one.' ],
 	'link card dropped'   => [ Violation::LINK_CARD_DROPPED, [ 'segment' => 0 ], 'The link preview won\'t be shown, because the post has images.' ],
+	'alt text missing'    => [ Violation::ALT_TEXT_MISSING, [ 'index' => 1 ], 'Image 2 has no alt text, so people using screen readers won\'t know what it shows.' ],
 	'unknown code'        => [ 'something_new', [], 'The post breaks one of this network\'s limits.' ],
 ] );
 
@@ -36,10 +37,11 @@ it( 'uses the host\'s translations', function (): void {
 	}
 } );
 
-it( 'blocks for every code but link_card_dropped', function (): void {
+it( 'blocks for every code but link_card_dropped and alt_text_missing', function (): void {
 	expect( Violation::make( Violation::TEXT_TOO_LONG )->isBlocking() )->toBeTrue()
 		->and( Violation::make( Violation::THREAD_UNSUPPORTED )->isBlocking() )->toBeTrue()
-		->and( Violation::make( Violation::LINK_CARD_DROPPED )->isBlocking() )->toBeFalse();
+		->and( Violation::make( Violation::LINK_CARD_DROPPED )->isBlocking() )->toBeFalse()
+		->and( Violation::make( Violation::ALT_TEXT_MISSING )->isBlocking() )->toBeFalse();
 } );
 
 it( 'moves a violation to a segment', function (): void {
@@ -57,4 +59,11 @@ it( 'moves a violation to a segment', function (): void {
 			'actual'  => 301,
 		] )
 		->and( json_encode( $moved ) )->toBe( json_encode( $moved->toArray() ) );
+} );
+
+it( 'names the post a violation belongs to', function (): void {
+	expect( Violation::make( Violation::TEXT_TOO_LONG, segment: 2, limit: 300, actual: 320 )->describe() )
+		->toBe( 'Post 3: The text is 320 characters long. The limit is 300.' )
+		->and( Violation::make( Violation::TEXT_TOO_LONG, limit: 300, actual: 320 )->describe() )
+		->toBe( 'The text is 320 characters long. The limit is 300.' );
 } );

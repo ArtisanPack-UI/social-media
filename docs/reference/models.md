@@ -12,6 +12,8 @@ Every model stores its dates in UTC and casts them to `CarbonImmutable`. Status 
 
 The models are `ArtisanPackUI\SocialMedia\Models\*` and the enums are `ArtisanPackUI\SocialMedia\Enums\*`.
 
+> **Note:** Every string column is plain text, and many hold text from a network or your users: an account's `display_name`, `handle` and `status_message`, a segment's `body`, and a target's `error`, which can include a network's own error message. Print them with `{{ }}` in Blade and `x-text` or `textContent` in JavaScript, never `{!! !!}`, `x-html` or `innerHTML`. URL columns such as `avatar_url`, `profile_url` and a segment's `external_url` only ever hold http(s) URLs.
+
 ## SocialAccount
 
 `ArtisanPackUI\SocialMedia\Models\SocialAccount`, table `social_media_accounts`. A connected account on one network. Accounts are unique on (`network`, `external_id`).
@@ -31,7 +33,7 @@ The models are `ArtisanPackUI\SocialMedia\Models\*` and the enums are `ArtisanPa
 | `auth` | `AuthPayload\|null` | The network's credentials, encrypted at rest. Null when they can't be decrypted, such as after an `APP_KEY` rotation without `APP_PREVIOUS_KEYS`, and after `disconnect()` cleared them. Hidden from serialization. Fillable. |
 | `credential_key` | `string` | Identifies the grant behind the credentials, set from `auth`. Accounts that share a grant (such as several Tumblr blogs from one login) share a key, so they're refreshed and revoked once. |
 | `status` | `AccountStatus` | Defaults to `connected`. |
-| `status_message` | `string\|null` | Why the account needs attention, ready to display. |
+| `status_message` | `string\|null` | Why the account needs attention, ready to display. Translated once, in the locale active when it was written. See [Translations](../installation/translations.md#stored-messages-use-the-jobs-locale). |
 | `metadata` | `array\|null` | Network extras, such as a Mastodon server's limits in `instance_limits`. Fillable. |
 | `connected_at` | `CarbonImmutable` | When the account was last connected. |
 | `last_verified_at` | `CarbonImmutable\|null` | When its credentials were last checked. |
@@ -122,7 +124,7 @@ See [Publishing posts](../usage/publishing-posts.md).
 | `link` | `string\|null` | The link to share. Fillable. |
 | `link_preview` | `array\|null` | `title`, `description` and `image_media_id` for the link card. Fillable. |
 | `status` | `TargetStatus` | Defaults to `pending`. |
-| `error` | `string\|null` | Why it failed or was skipped, ready to display. |
+| `error` | `string\|null` | Why it failed or was skipped, ready to display. Translated once, in the queue worker's locale. See [Translations](../installation/translations.md#stored-messages-use-the-jobs-locale). |
 | `error_kind` | `TargetErrorKind\|null` | Why it failed. |
 | `attempts` | `int` | Send attempts in the current round. Rate-limited attempts don't count. |
 | `publishing_started_at` | `CarbonImmutable\|null` | When the current send claimed the target. |
@@ -189,7 +191,7 @@ Each segment gets a UUIDv7 `idempotency_key` when it's created. Changing the key
 | Member | Type | Description |
 |---|---|---|
 | `UNIQUE_BY` | `const list<string>` | The upsert key: `[ 'social_account_id', 'date' ]`. |
-| `static record( SocialAccount $account, AccountMetrics $metrics, CarbonInterface $capturedAt )` | `static` | Stores the counts as the snapshot for the UTC day of `$capturedAt`, replacing that day's row if there is one. |
+| `static record( SocialAccount $account, AccountMetrics $metrics, CarbonInterface $capturedAt )` | `static` | Stores the counts as the snapshot for the UTC day of `$capturedAt`, replacing that day's counts if there is a row. A count the network doesn't report keeps the value already stored for that day. |
 | `account()` | `BelongsTo<SocialAccount>` | The account. |
 
 ## SocialTargetMetric
