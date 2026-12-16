@@ -485,8 +485,43 @@ describe( 'at realistic volumes', function (): void {
 
 		expect( $run( fn () => ( $this->metrics )()->accountSummaries( $period ) ) )->toBe( 3 )
 			->and( $run( fn () => ( $this->metrics )()->followerSeries( $period ) ) )->toBe( 2 )
-			->and( $run( fn () => ( $this->metrics )()->topPosts( $period ) ) )->toBe( 5 )
+			->and( $run( fn () => ( $this->metrics )()->topPosts( $period ) ) )->toBe( 4 )
 			->and( $run( fn () => ( $this->metrics )()->upcomingPosts() ) )->toBe( 4 );
+	} );
+
+	it( 'binds no parameter per account when reading every account', function (): void {
+		$period   = Period::lastDays( 30 );
+		$bindings = function () use ( $period ): array {
+			$counts = [];
+
+			foreach ( [
+				'summaries' => fn () => ( $this->metrics )()->accountSummaries( $period ),
+				'series'    => fn () => ( $this->metrics )()->followerSeries( $period ),
+				'top'       => fn () => ( $this->metrics )()->topPosts( $period ),
+			] as $name => $call ) {
+				$this->queries = [];
+				$results       = $call();
+
+				$counts[ $name ] = [
+					'bindings' => array_map( static fn ( array $query ): int => count( $query['bindings'] ), $this->queries ),
+					'results'  => count( $results ),
+				];
+			}
+
+			return $counts;
+		};
+
+		$before = $bindings();
+
+		SocialAccount::factory()->count( 30 )->create();
+
+		$after = $bindings();
+
+		expect( $after['summaries']['bindings'] )->toBe( $before['summaries']['bindings'] )
+			->and( $after['series']['bindings'] )->toBe( $before['series']['bindings'] )
+			->and( $after['top'] )->toBe( $before['top'] )
+			->and( $after['summaries']['results'] )->toBe( $before['summaries']['results'] + 30 )
+			->and( $after['series']['results'] )->toBe( $before['series']['results'] + 30 );
 	} );
 
 	it( 'returns correct rollups over two years of snapshots and 5,000 targets', function (): void {
