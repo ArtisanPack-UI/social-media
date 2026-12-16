@@ -195,9 +195,14 @@ class SocialPost extends Model
 	}
 
 	/**
-	 * Boots the model: fires PostCreated for every new post.
+	 * Boots the model: fires PostCreated for every new post, and refuses to delete a post while it's `publishing`.
+	 *
+	 * The status is read fresh, so a stale in-memory copy can't let a delete
+	 * through while a send is in flight.
 	 *
 	 * @since 1.0.0
+	 *
+	 * @throws IllegalTransitionException When the post is being deleted while it's `publishing`.
 	 *
 	 * @return void
 	 */
@@ -205,6 +210,12 @@ class SocialPost extends Model
 	{
 		static::created( static function ( self $post ): void {
 			Event::dispatch( new PostCreated( $post ) );
+		} );
+
+		static::deleting( static function ( self $post ): void {
+			if ( PostStatus::Publishing === $post->fresh()?->status ) {
+				throw new IllegalTransitionException( $post, PostStatus::Publishing, 'delete', 'a send is in flight' );
+			}
 		} );
 	}
 

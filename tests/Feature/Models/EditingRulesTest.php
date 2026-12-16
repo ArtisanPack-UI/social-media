@@ -146,3 +146,22 @@ it( 'lets factories build content for posts in any status', function (): void {
 	expect( $target->segments()->count() )->toBe( 3 )
 		->and( $target->segments()->where( 'body', '' )->exists() )->toBeFalse();
 } );
+
+it( 'refuses to delete a post while it is publishing, and keeps its targets', function (): void {
+	$post  = postWithTarget( PostStatus::Publishing );
+	$stale = SocialPost::query()->findOrFail( $post->id );
+	$stale->setRawAttributes( [ 'status' => PostStatus::Draft->value ] + $stale->getAttributes() );
+
+	expect( fn () => $stale->delete() )->toThrow( IllegalTransitionException::class, 'a send is in flight' );
+	expect( SocialPost::query()->whereKey( $post->id )->exists() )->toBeTrue()
+		->and( $post->targets()->count() )->toBe( 1 );
+} );
+
+it( 'still deletes a post that isn\'t publishing', function ( PostStatus $status ): void {
+	$post = postWithTarget( $status );
+
+	$post->delete();
+
+	expect( SocialPost::query()->whereKey( $post->id )->exists() )->toBeFalse()
+		->and( SocialPostTarget::query()->where( 'social_post_id', $post->id )->exists() )->toBeFalse();
+} )->with( [ PostStatus::Draft, PostStatus::Canceled, PostStatus::Published ] );

@@ -85,6 +85,8 @@ $account = SocialAccount::connect( $connectedAccount );
 
 Content follows the editing rule in [Publishing posts](../usage/publishing-posts.md#change-a-targets-content). Outside the editable statuses, adding or removing a target, changing a target's `link` or `link_preview`, and changing or deleting a segment throw `IllegalTransitionException`. The one exception is a `failed` or `skipped` target of a `partial` or `failed` post, whose unpublished segments can change before a retry. Changing a target's `social_post_id` or `social_account_id` is refused the same way. Deleting the last target of a post that isn't a `draft` also throws, because a `scheduled`, `held` or `missed` post needs something to send. Status and delivery columns aren't covered: they belong to the publisher. Rows created directly with `create()` aren't checked, so add targets with `addTarget()` and segments with `setSegments()`; the model factories rely on that to build posts in any status for tests.
 
+A post can't be deleted while it's `publishing`: `delete()` throws `IllegalTransitionException`, because a send is in flight and its targets and segments must stay to record what the network returns. Deleting a post in any other status deletes its targets and segments with it. For a `published` or `partial` post, that loses the external ids, so your app can no longer find or take down what was posted.
+
 ### `addTarget()`
 
 Adds a target for an account, with its segments.
