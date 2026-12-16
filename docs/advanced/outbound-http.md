@@ -12,7 +12,7 @@ Some hosts the package calls are typed in by an admin: a Mastodon instance, a Bl
 
 - **https only**, with no user info in the URL. Odd numeric host forms that resolvers read as IPv4 addresses, such as `2130706433` or `127.1`, are refused.
 - **Public addresses only.** The host is resolved, and every address it resolves to must be public. Private, loopback, link-local, CGNAT, multicast, documentation and other reserved ranges are refused, for IPv4 and IPv6.
-- **Pinned connections.** The connection goes to the address that was checked, so DNS can't return a different answer between the check and the connect. Pinned requests bypass proxies, including ones set through `HTTPS_PROXY`, because a proxy would resolve the host itself.
+- **Pinned connections.** The connection goes to the address that was checked, so DNS can't return a different answer between the check and the connect. Pinned requests bypass proxies, including ones set through `HTTPS_PROXY`, because a proxy would resolve the host itself. The pin is a curl option, so after each response `SafeHttp` checks the address curl reports it connected to, and refuses the response (`pin_unavailable`) when it isn't the checked one or the transport can't say. A non-curl Guzzle handler, such as a stream or coroutine handler set on Laravel's HTTP client, is therefore refused rather than allowed to resolve the host again. Faked responses from `Http::fake()` never reach the network and are accepted.
 - **Checked redirects.** GET and HEAD follow at most `max_redirects` redirects, each checked the same way, and drop `Authorization` and `Cookie` when a redirect leaves the original origin. Other methods return a redirect without following it.
 - **Bounded responses.** Bodies over `max_response_bytes` are cut off mid-transfer and refused, and the `timeout` covers the whole request, redirects included.
 - **No stray credentials.** `Authorization`, `Cookie` and `Proxy-Authorization` headers set as application-wide HTTP defaults are removed; only headers the caller passed for the request are sent.
@@ -36,7 +36,7 @@ The `social-media.http` keys set the limits:
 
 `allow_private_hosts` turns the address checks off and allows plain http, for a Mastodon instance or PDS running on your own machine during development. Never turn it on in production. Every key is described in the [configuration reference](../reference/configuration.md).
 
-> **Note:** Pinning needs PHP's curl extension. Without it, `SafeHttp` refuses any URL whose host it would have to resolve.
+> **Note:** Pinning needs PHP's curl extension and Guzzle's curl handler, which Laravel's HTTP client uses by default. Without the extension, `SafeHttp` refuses any URL whose host it would have to resolve. With another handler, it refuses the response.
 
 ## Validate a URL before storing it
 

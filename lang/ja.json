@@ -80,6 +80,7 @@
     "The connection to Tumblr failed or timed out.": "Tumblr への接続が失敗したか、タイムアウトしました。",
     "The handle :handle could not be resolved.": "ハンドル :handle を解決できませんでした。",
     "The handle :handle is not claimed by the account it points to.": "ハンドル :handle は、その参照先のアカウントによって申告されていません。",
+    "The host :host can't be contacted safely because the HTTP transport didn't connect to the checked address.": "HTTP トランスポートが確認済みのアドレスに接続しなかったため、ホスト :host に安全に接続できません。",
     "The host :host can't be contacted safely because the PHP curl extension is not installed.": "PHP の curl 拡張機能がインストールされていないため、ホスト :host に安全に接続できません。",
     "The host :host could not be found.": "ホスト :host が見つかりませんでした。",
     "The host :host is on a private or reserved network address, so it can't be contacted.": "ホスト :host はプライベートまたは予約済みのネットワークアドレス上にあるため、接続できません。",

@@ -156,6 +156,20 @@ class UnsafeRequestException extends RuntimeException
 	}
 
 	/**
+	 * Creates the exception for a pinned request whose transport connected somewhere else, or can't say where.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string  $host  The host.
+	 *
+	 * @return self The exception.
+	 */
+	public static function pinUnverified( string $host ): self
+	{
+		return new self( __( 'The host :host can\'t be contacted safely because the HTTP transport didn\'t connect to the checked address.', [ 'host' => $host ] ), self::PIN_UNAVAILABLE, $host );
+	}
+
+	/**
 	 * Creates the exception for too many redirects.
 	 *
 	 * @since 1.0.0

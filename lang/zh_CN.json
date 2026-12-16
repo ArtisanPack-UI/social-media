@@ -80,6 +80,7 @@
     "The connection to Tumblr failed or timed out.": "与 Tumblr 的连接失败或超时。",
     "The handle :handle could not be resolved.": "无法解析用户识别符 :handle。",
     "The handle :handle is not claimed by the account it points to.": "用户识别符 :handle 未被其指向的账户认领。",
+    "The host :host can't be contacted safely because the HTTP transport didn't connect to the checked address.": "由于 HTTP 传输未连接到已检查的地址，无法安全地连接主机 :host。",
     "The host :host can't be contacted safely because the PHP curl extension is not installed.": "由于未安装 PHP curl 扩展，无法安全地连接主机 :host。",
     "The host :host could not be found.": "找不到主机 :host。",
     "The host :host is on a private or reserved network address, so it can't be contacted.": "主机 :host 位于私有或保留网络地址上，因此无法连接。",

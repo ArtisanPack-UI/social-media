@@ -95,7 +95,7 @@ Thrown when `SafeHttp` refuses a URL, a redirect or a response. The message name
 | `INVALID_URL` | `invalid_url`: not an https URL `SafeHttp` can use. |
 | `UNRESOLVABLE_HOST` | `unresolvable_host`: the host doesn't resolve. |
 | `PRIVATE_ADDRESS` | `private_address`: the host is, or resolves to, a non-public address. |
-| `PIN_UNAVAILABLE` | `pin_unavailable`: the host had to be resolved, but the connection can't be pinned (no curl extension). |
+| `PIN_UNAVAILABLE` | `pin_unavailable`: the host had to be resolved, but the connection can't be pinned (no curl extension), or the transport connected to another address or couldn't say which (a non-curl handler). |
 | `TOO_MANY_REDIRECTS` | `too_many_redirects`: more redirects than allowed. |
 | `RESPONSE_TOO_LARGE` | `response_too_large`: the body is larger than allowed. It's raised after the request was sent, so treat it as ambiguous for a write. |
 
@@ -108,6 +108,7 @@ Thrown when `SafeHttp` refuses a URL, a redirect or a response. The message name
 | `static unresolvable( string $host ): self` | `self` | For a host that doesn't resolve. |
 | `static privateAddress( string $host ): self` | `self` | For a host on a private or reserved address. |
 | `static pinUnavailable( string $host ): self` | `self` | For a host that can't be contacted without a pin. |
+| `static pinUnverified( string $host ): self` | `self` | For a pinned request whose transport connected to another address than the checked one, or didn't report one. Reason `pin_unavailable`. |
 | `static tooManyRedirects( string $host, int $max ): self` | `self` | For too many redirects. |
 | `static tooLarge( string $host, int $maxBytes ): self` | `self` | For a body over the limit. |
 

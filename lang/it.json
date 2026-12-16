@@ -80,6 +80,7 @@
     "The connection to Tumblr failed or timed out.": "La connessione a Tumblr non è riuscita o è scaduta.",
     "The handle :handle could not be resolved.": "Impossibile risolvere l'handle :handle.",
     "The handle :handle is not claimed by the account it points to.": "L'handle :handle non è rivendicato dall'account a cui rimanda.",
+    "The host :host can't be contacted safely because the HTTP transport didn't connect to the checked address.": "Impossibile contattare l'host :host in modo sicuro perché il trasporto HTTP non si è connesso all'indirizzo verificato.",
     "The host :host can't be contacted safely because the PHP curl extension is not installed.": "Impossibile contattare l'host :host in modo sicuro perché l'estensione PHP curl non è installata.",
     "The host :host could not be found.": "Impossibile trovare l'host :host.",
     "The host :host is on a private or reserved network address, so it can't be contacted.": "L'host :host si trova su un indirizzo di rete privato o riservato, quindi non può essere contattato.",
