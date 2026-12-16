@@ -208,3 +208,22 @@ it( 'reports the revocation before a drop that fails', function (): void {
 		Schema::dropIfExists( 'host_post_links' );
 	}
 } );
+
+it( 'finishes revoking and dropping under a broken published override', function (): void {
+	SocialAccount::factory()->count( 2 )->create();
+
+	app()->setLocale( 'es' );
+	app( 'translator' )->setLoaded( [ '*' => [ '*' => [ 'es' => [
+		'Revoked credentials for :count account.|Revoked credentials for :count accounts.' => [ 'not', 'a', 'string' ],
+		'Dropped :count table.|Dropped :count tables.'                                     => [ 'not', 'a', 'string' ],
+	] ] ] ] );
+
+	$this->artisan( 'social-media:teardown', [ '--force' => true ] )
+		->expectsOutputToContain( 'Revoked credentials for 2 accounts.' )
+		->expectsOutputToContain( 'Dropped 6 tables.' )
+		->assertSuccessful();
+
+	$this->fake->assertRevoked( times: 2 );
+
+	expect( Schema::hasTable( Tables::ACCOUNTS ) )->toBeFalse();
+} );

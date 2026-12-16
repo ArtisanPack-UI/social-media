@@ -19,7 +19,7 @@ use Throwable;
  * Translates a line that must render even when a host's override is broken.
  *
  * Failure paths (the revoker's fallback detail, the missing-driver exception,
- * the unattended retry_after warning) must not stop because a published
+ * the unattended retry_after warning, the teardown report) must not stop because a published
  * catalogue holds a non-string value. This helper returns the English line,
  * with its placeholders replaced, when the translator throws or gives back
  * anything but a string. Keys passed here are literal, like `__()` keys, so
@@ -51,6 +51,39 @@ final class Translations
 		}
 
 		return is_string( $line ) ? $line : self::english( $key, $replace );
+	}
+
+	/**
+	 * Picks the plural form of `$key` for `$count`, falling back to English.
+	 *
+	 * The English fallback takes the first segment for one and the last for
+	 * any other count, as `trans_choice()` does for English.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string                     $key      The English plural line (`one|many`), used as the JSON key.
+	 * @param  int                        $count    The count that picks the form; also fills `:count`.
+	 * @param  array<string, int|string>  $replace  Other placeholder values, keyed without the colon.
+	 *
+	 * @return string The chosen form, or the English form when translation fails.
+	 */
+	public static function choice( string $key, int $count, array $replace = [] ): string
+	{
+		$replace = [ 'count' => $count, ...$replace ];
+
+		try {
+			$line = app( 'translator' )->choice( $key, $count, $replace );
+		} catch ( Throwable ) {
+			$line = null;
+		}
+
+		if ( is_string( $line ) ) {
+			return $line;
+		}
+
+		$segments = explode( '|', $key );
+
+		return self::english( 1 === $count ? $segments[0] : $segments[ array_key_last( $segments ) ], $replace );
 	}
 
 	/**

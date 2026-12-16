@@ -19,6 +19,7 @@ use ArtisanPackUI\SocialMedia\Database\Tables;
 use ArtisanPackUI\SocialMedia\Database\Teardown;
 use ArtisanPackUI\SocialMedia\Models\SocialAccount;
 use ArtisanPackUI\SocialMedia\Networks\Network;
+use ArtisanPackUI\SocialMedia\Support\Translations;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Schema;
 
@@ -94,13 +95,13 @@ class TeardownCommand extends Command
 		}
 
 		if ( ! $this->option( 'force' ) && ! $this->confirm( $this->confirmationQuestion( $revoke, $gateReason ) ) ) {
-			$this->components->warn( __( 'Teardown canceled.' ) );
+			$this->components->warn( Translations::line( 'Teardown canceled.' ) );
 
 			return self::FAILURE;
 		}
 
 		if ( null !== $gateReason ) {
-			$this->components->warn( __( 'Publishing is paused, so no credentials were revoked: :reason', [ 'reason' => $gateReason ] ) );
+			$this->components->warn( Translations::line( 'Publishing is paused, so no credentials were revoked: :reason', [ 'reason' => $gateReason ] ) );
 		}
 
 		$revocation = $revoke ? $teardown->revoke() : null;
@@ -113,10 +114,10 @@ class TeardownCommand extends Command
 		$forgotten = $teardown->forgetMigrations();
 		$published = $teardown->publishedMigrations();
 
-		$this->components->info( trans_choice( 'Dropped :count table.|Dropped :count tables.', count( $dropped ) ) . ' ' . trans_choice( 'Deleted :count migration record.|Deleted :count migration records.', count( $forgotten ) ) );
+		$this->components->info( Translations::choice( 'Dropped :count table.|Dropped :count tables.', count( $dropped ) ) . ' ' . Translations::choice( 'Deleted :count migration record.|Deleted :count migration records.', count( $forgotten ) ) );
 
 		if ( [] !== $published ) {
-			$this->components->warn( __( 'Delete these published migrations before removing the package, or the next migrate will fail:' ) );
+			$this->components->warn( Translations::line( 'Delete these published migrations before removing the package, or the next migrate will fail:' ) );
 			$this->components->bulletList( $published );
 		}
 
@@ -135,24 +136,24 @@ class TeardownCommand extends Command
 	 */
 	protected function confirmationQuestion( bool $revoke, ?string $gateReason ): string
 	{
-		$question = __( 'This deletes every social account, post and metric the package stores.' );
+		$question = Translations::line( 'This deletes every social account, post and metric the package stores.' );
 		$accounts = Schema::hasTable( Tables::ACCOUNTS ) ? SocialAccount::query()->count() : 0;
 
 		if ( 0 === $accounts ) {
-			return $question . ' ' . __( 'Continue?' );
+			return $question . ' ' . Translations::line( 'Continue?' );
 		}
 
 		$credentials = match ( true ) {
-			null !== $gateReason => __( 'Publishing is paused, so credentials will not be revoked: :reason', [ 'reason' => $gateReason ] ),
-			! $revoke            => __( 'Credentials will not be revoked (--skip-revoke).' ),
-			default              => __( 'Credentials will be revoked on the networks that allow it, calling them now. Pass --skip-revoke on a copy of a production database.' ),
+			null !== $gateReason => Translations::line( 'Publishing is paused, so credentials will not be revoked: :reason', [ 'reason' => $gateReason ] ),
+			! $revoke            => Translations::line( 'Credentials will not be revoked (--skip-revoke).' ),
+			default              => Translations::line( 'Credentials will be revoked on the networks that allow it, calling them now. Pass --skip-revoke on a copy of a production database.' ),
 		};
 
 		return implode( ' ', [
 			$question,
-			trans_choice( 'It holds :count account.|It holds :count accounts.', $accounts ),
+			Translations::choice( 'It holds :count account.|It holds :count accounts.', $accounts ),
 			$credentials,
-			__( 'Continue?' ),
+			Translations::line( 'Continue?' ),
 		] );
 	}
 
@@ -169,29 +170,29 @@ class TeardownCommand extends Command
 	{
 		if ( $revocation->gateClosed() ) {
 			$this->components->warn( [] === $revocation->revoked
-				? __( 'Publishing is paused, so no credentials were revoked: :reason', [ 'reason' => (string) $revocation->gateClosedReason ] )
-				: __( 'Publishing is paused, so not all credentials were revoked: :reason', [ 'reason' => (string) $revocation->gateClosedReason ] ) );
+				? Translations::line( 'Publishing is paused, so no credentials were revoked: :reason', [ 'reason' => (string) $revocation->gateClosedReason ] )
+				: Translations::line( 'Publishing is paused, so not all credentials were revoked: :reason', [ 'reason' => (string) $revocation->gateClosedReason ] ) );
 		}
 
-		$this->components->info( trans_choice( 'Revoked credentials for :count account.|Revoked credentials for :count accounts.', count( $revocation->revoked ) ) );
+		$this->components->info( Translations::choice( 'Revoked credentials for :count account.|Revoked credentials for :count accounts.', count( $revocation->revoked ) ) );
 
 		foreach ( $revocation->failed as $accountId => $message ) {
-			$this->components->warn( __( 'Account :id could not be revoked: :message', [ 'id' => $accountId, 'message' => $message ] ) );
+			$this->components->warn( Translations::line( 'Account :id could not be revoked: :message', [ 'id' => $accountId, 'message' => $message ] ) );
 		}
 
 		foreach ( $revocation->skippedByReason() as $reason => $count ) {
 			$skipped = match ( $reason ) {
-				RevocationReport::SKIPPED_NOTHING_TO_REVOKE => trans_choice( 'Skipped :count account with nothing the package could revoke (a network with no revoke such as Tumblr, no token, or a session the network refused).|Skipped :count accounts with nothing the package could revoke (a network with no revoke such as Tumblr, no token, or a session the network refused).', $count ),
-				RevocationReport::SKIPPED_UNREADABLE        => trans_choice( 'Skipped :count account whose credentials can\'t be decrypted.|Skipped :count accounts whose credentials can\'t be decrypted.', $count ),
-				RevocationReport::SKIPPED_UNKNOWN_NETWORK   => trans_choice( 'Skipped :count account on a network that is no longer registered.|Skipped :count accounts on a network that is no longer registered.', $count ),
-				default                                     => trans_choice( 'Skipped :count account (:reason).|Skipped :count accounts (:reason).', $count, [ 'reason' => $reason ] ),
+				RevocationReport::SKIPPED_NOTHING_TO_REVOKE => Translations::choice( 'Skipped :count account with nothing the package could revoke (a network with no revoke such as Tumblr, no token, or a session the network refused).|Skipped :count accounts with nothing the package could revoke (a network with no revoke such as Tumblr, no token, or a session the network refused).', $count ),
+				RevocationReport::SKIPPED_UNREADABLE        => Translations::choice( 'Skipped :count account whose credentials can\'t be decrypted.|Skipped :count accounts whose credentials can\'t be decrypted.', $count ),
+				RevocationReport::SKIPPED_UNKNOWN_NETWORK   => Translations::choice( 'Skipped :count account on a network that is no longer registered.|Skipped :count accounts on a network that is no longer registered.', $count ),
+				default                                     => Translations::choice( 'Skipped :count account (:reason).|Skipped :count accounts (:reason).', $count, [ 'reason' => $reason ] ),
 			};
 
-			$this->components->warn( $skipped . ' ' . __( 'Their access may still be live: remove the app in each network\'s settings.' ) );
+			$this->components->warn( $skipped . ' ' . Translations::line( 'Their access may still be live: remove the app in each network\'s settings.' ) );
 		}
 
 		if ( [] !== $revocation->revokedOn( Network::BLUESKY ) ) {
-			$this->components->warn( __( 'Bluesky sessions were ended, but app passwords stay valid until deleted in Bluesky\'s settings.' ) );
+			$this->components->warn( Translations::line( 'Bluesky sessions were ended, but app passwords stay valid until deleted in Bluesky\'s settings.' ) );
 		}
 	}
 }

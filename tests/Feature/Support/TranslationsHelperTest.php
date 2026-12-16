@@ -46,6 +46,23 @@ it( 'replaces longer placeholders before shorter ones in the fallback', function
 	expect( Translations::line( ':count of :c', [ 'c' => 'x', 'count' => 3 ] ) )->toBe( '3 of x' );
 } );
 
+it( 'picks the English plural form when the override is not a string', function (): void {
+	socialMediaBreakLine( 'Dropped :count table.|Dropped :count tables.' );
+
+	expect( Translations::choice( 'Dropped :count table.|Dropped :count tables.', 1 ) )->toBe( 'Dropped 1 table.' )
+		->and( Translations::choice( 'Dropped :count table.|Dropped :count tables.', 0 ) )->toBe( 'Dropped 0 tables.' )
+		->and( Translations::choice( 'Dropped :count table.|Dropped :count tables.', 6 ) )->toBe( 'Dropped 6 tables.' );
+} );
+
+it( 'translates a plural form with its placeholders', function (): void {
+	app()->setLocale( 'es' );
+
+	expect( Translations::choice( 'Skipped :count account (:reason).|Skipped :count accounts (:reason).', 3, [ 'reason' => 'x' ] ) )
+		->toContain( '3' )
+		->toContain( '(x)' )
+		->not->toContain( 'Skipped' );
+} );
+
 it( 'still raises the missing-driver exception under a broken override', function (): void {
 	socialMediaBreakLine( 'No social network driver is registered for [:network].' );
 

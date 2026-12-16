@@ -6,7 +6,7 @@ declare( strict_types=1 );
  * Checks the JSON translation catalogues in `lang/`.
  *
  * `lang/en.json` must hold exactly the keys `src/` passes to `__()`,
- * `trans_choice()` and `Translations::line()`. Run `I18N_EXTRACT=1 ./vendor/bin/pest tests/Feature/TranslationsTest.php`
+ * `trans_choice()`, `Translations::line()` and `Translations::choice()`. Run `I18N_EXTRACT=1 ./vendor/bin/pest tests/Feature/TranslationsTest.php`
  * to rewrite it after adding or changing a string, then add the new keys to
  * every other locale.
  */
@@ -24,7 +24,7 @@ function socialMediaCatalogue( string $locale ): array
 }
 
 /**
- * Every literal key `src/` passes to `__()`, `trans_choice()` or `Translations::line()`, sorted.
+ * Every literal key `src/` passes to `__()`, `trans_choice()`, `Translations::line()` or `Translations::choice()`, sorted.
  *
  * @return array<int, string>
  */
@@ -49,7 +49,7 @@ function socialMediaSourceKeys(): array
 			}
 
 			$isHelper      = in_array( $token[1], [ '__', 'trans_choice' ], true ) && ! in_array( $tokens[ $index - 1 ][0] ?? null, [ T_OBJECT_OPERATOR, T_DOUBLE_COLON, T_FUNCTION ], true );
-			$isTranslation = 'line' === $token[1]
+			$isTranslation = in_array( $token[1], [ 'line', 'choice' ], true )
 				&& T_DOUBLE_COLON === ( $tokens[ $index - 1 ][0] ?? null )
 				&& 'Translations' === ( $tokens[ $index - 2 ][1] ?? null );
 
