@@ -68,6 +68,9 @@ class PublishingSettings
 	/**
 	 * The most seconds one PublishToTarget run may take: a minute less than `stale_minutes`, and at least 60.
 	 *
+	 * It bounds a whole run, including media preparation and every segment
+	 * the run sends, not a single segment.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @return int The seconds.

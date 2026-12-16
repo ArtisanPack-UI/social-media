@@ -82,6 +82,15 @@ use Illuminate\Support\Facades\Bus;
 class TargetSender
 {
 	/**
+	 * How many seconds before the job's timeout a run hands the rest of a thread to a fresh job.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var int
+	 */
+	protected const HANDOFF_MARGIN_SECONDS = 120;
+
+	/**
 	 * Creates the sender.
 	 *
 	 * @since 1.0.0
@@ -119,6 +128,8 @@ class TargetSender
 	 */
 	public function send( SocialPostTarget $target, bool $countAttempt = true ): void
 	{
+		$startedAt = CarbonImmutable::now( 'UTC' );
+
 		$target->refresh();
 
 		if ( TargetStatus::Pending !== $target->status || PostStatus::Publishing !== $target->post->status ) {
@@ -162,7 +173,7 @@ class TargetSender
 				return;
 			}
 
-			$this->sendSegments( $target, $account, $driver, $client, $target->segments()->get(), $media );
+			$this->sendSegments( $target, $account, $driver, $client, $target->segments()->get(), $media, $startedAt );
 		} finally {
 			$media->cleanup();
 		}
@@ -188,6 +199,13 @@ class TargetSender
 	 * the reaper dispatched. A retry that finds every segment already
 	 * published completes the target.
 	 *
+	 * The job's timeout bounds the whole run, not one segment. Once this run
+	 * has sent a segment and is within two minutes of the timeout, it hands
+	 * the rest of the thread to a fresh PublishToTarget that doesn't count an
+	 * attempt, so a long thread never runs into the timeout and is never
+	 * failed for it. Nothing is in doubt at that point: every segment is
+	 * `published` or `pending`.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @param  SocialPostTarget                          $target    The claimed target.
@@ -196,14 +214,16 @@ class TargetSender
 	 * @param  NetworkClient                             $client    A client bound to the account.
 	 * @param  Collection<int, SocialPostSegment>        $segments  The segments, in position order.
 	 * @param  PreparedTargetMedia                       $media     The unpublished segments' images and the link-card thumbnail.
+	 * @param  CarbonImmutable                           $startedAt When this run started.
 	 *
 	 * @return void
 	 */
-	protected function sendSegments( SocialPostTarget $target, SocialAccount $account, NetworkDriver $driver, NetworkClient $client, Collection $segments, PreparedTargetMedia $media ): void
+	protected function sendSegments( SocialPostTarget $target, SocialAccount $account, NetworkDriver $driver, NetworkClient $client, Collection $segments, PreparedTargetMedia $media, CarbonImmutable $startedAt ): void
 	{
 		/** @var array<int, PostReference> $references */
 		$references = [];
 		$refreshed  = false;
+		$sent       = false;
 		$count      = $segments->count();
 
 		for ( $index = 0; $index < $count; $index++ ) {
@@ -216,6 +236,12 @@ class TargetSender
 			}
 
 			if ( ! $this->publisher->renewClaim( $target ) ) {
+				return;
+			}
+
+			if ( $sent && $this->outOfTime( $startedAt ) ) {
+				$this->requeue( $target, 0, false );
+
 				return;
 			}
 
@@ -309,6 +335,7 @@ class TargetSender
 
 			$this->publisher->segmentPublished( $segment, $published );
 			$references[ $index ] = $published->reference;
+			$sent                 = true;
 		}
 
 		$this->publisher->completeTarget( $target );
@@ -635,6 +662,25 @@ class TargetSender
 			$segment->first_attempted_at,
 			CarbonImmutable::now( 'UTC' )->addSeconds( $this->publisher->settings()->sendTimeoutSeconds() ),
 		);
+	}
+
+	/**
+	 * Checks whether this run is close enough to the job's timeout to hand the rest of the thread to a fresh job.
+	 *
+	 * Never on a queue that can't defer, where the job has no timeout and a
+	 * hand-off would only nest another run.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  CarbonImmutable  $startedAt  When this run started.
+	 *
+	 * @return bool Whether to hand off.
+	 */
+	protected function outOfTime( CarbonImmutable $startedAt ): bool
+	{
+		$budget = $this->publisher->settings()->sendTimeoutSeconds() - static::HANDOFF_MARGIN_SECONDS;
+
+		return $this->canDefer() && $startedAt->diffInSeconds( CarbonImmutable::now( 'UTC' ), true ) > $budget;
 	}
 
 	/**

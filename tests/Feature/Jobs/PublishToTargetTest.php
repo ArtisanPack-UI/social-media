@@ -1041,3 +1041,31 @@ it( 'completes a claimed retry that finds every segment already published', func
 
 	$this->fake->assertNothingPosted();
 } );
+
+it( 'hands the rest of a long thread to a fresh job before the run times out, without counting an attempt', function (): void {
+	config( [ 'social-media.publishing.stale_minutes' => 3 ] );
+	Event::listen( SegmentPublished::class, function (): void {
+		CarbonImmutable::setTestNow( CarbonImmutable::now( 'UTC' )->addSeconds( 5 ) );
+	} );
+
+	$target = runTarget( publishingTarget( [ 'One', 'Two', 'Three' ] ) );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Pending )
+		->attempts->toBe( 1 )
+		->publishing_started_at->toBeNull();
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Published, SegmentStatus::Pending, SegmentStatus::Pending ] );
+	Bus::assertDispatchedTimes( PublishToTarget::class, 1 );
+	Bus::assertDispatched( PublishToTarget::class, fn ( PublishToTarget $job ): bool => $job->target->is( $target ) && false === $job->countAttempt );
+
+	$target = runTarget( $target, countAttempt: false );
+
+	expect( $target->attempts )->toBe( 1 );
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Published, SegmentStatus::Published, SegmentStatus::Pending ] );
+	$this->fake->assertNotDoublePosted();
+} );
+
+it( 'sends a whole thread in one run while it is well inside the timeout', function (): void {
+	expect( runTarget( publishingTarget( [ 'One', 'Two', 'Three' ] ) )->status )->toBe( TargetStatus::Published );
+	Bus::assertNotDispatched( PublishToTarget::class );
+} );

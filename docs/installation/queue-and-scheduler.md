@@ -25,7 +25,7 @@ Run a worker for that queue, under Supervisor, Horizon or your host's process ma
 php artisan queue:work redis --queue=social
 ```
 
-A send may take up to a minute less than `publishing.stale_minutes` (15 by default), and `PublishToTarget` sets its own job timeout to match. Set the connection's `retry_after` in `config/queue.php` at least 30 seconds higher than that, such as `960` for the default 15 minutes, so the queue doesn't hand a long thread to a second worker while the first is still sending it. A post can't be sent twice either way, but a second delivery wastes an attempt. Laravel's default is 90 seconds, which is too short.
+A send may take up to a minute less than `publishing.stale_minutes` (15 by default), and `PublishToTarget` sets its own job timeout to match. A long thread that nears it is handed to a fresh job, so the timeout limits one run, not the whole thread. Set the connection's `retry_after` in `config/queue.php` at least 30 seconds higher than that, such as `960` for the default 15 minutes, so the queue doesn't hand a long thread to a second worker while the first is still sending it. A post can't be sent twice either way, but a second delivery wastes an attempt. Laravel's default is 90 seconds, which is too short.
 
 ```php
 // config/queue.php

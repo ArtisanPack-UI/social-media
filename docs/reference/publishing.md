@@ -144,7 +144,7 @@ Reads the `social-media.publishing` config, falling back to the default for a mi
 | `MIN_STALE_MINUTES` | `int` | `2`, the lowest `staleMinutes()` returns. |
 | `graceMinutes()` | `int` | How late a due post may still be sent. Default 60, at least 1. |
 | `staleMinutes()` | `int` | How long a send may stay in flight before the reaper treats it as abandoned. Default 15, at least 2. |
-| `sendTimeoutSeconds()` | `int` | The most seconds one `PublishToTarget` run may take: a minute less than `staleMinutes()`, and at least 60. It's the job's `$timeout`. |
+| `sendTimeoutSeconds()` | `int` | The most seconds one `PublishToTarget` run may take: a minute less than `staleMinutes()`, and at least 60. It's the job's `$timeout`, and bounds the whole run, not one segment. A run near it hands the rest of a thread to a fresh job without counting an attempt. |
 | `maxAttempts()` | `int` | Send attempts per target, per round of retries. Default 3, at least 1. |
 | `backoffSeconds()` | `list<int>` | The delays before attempts 2, 3 and so on. Default `[ 60, 300 ]`. A single number is accepted; negative and non-numeric values are dropped. |
 | `maxRateLimitWaitMinutes()` | `int` | The longest a target waits out a rate limit. Default 360. |
