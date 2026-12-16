@@ -20,6 +20,7 @@ use ArtisanPackUI\SocialMedia\Networks\Capabilities\ContentValidator;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
 use ArtisanPackUI\SocialMedia\Publishing\PublishingStatus;
 use ArtisanPackUI\SocialMedia\Publishing\SocialPublisher;
+use ArtisanPackUI\SocialMedia\Rendering\PostRenderer;
 use ArtisanPackUI\SocialMedia\Testing\FakeSocialNetwork;
 use Closure;
 
@@ -93,6 +94,18 @@ class SocialMedia
 	public function metrics(): MetricsAggregator
 	{
 		return app( MetricsAggregator::class );
+	}
+
+	/**
+	 * Gets the renderer that turns a template and variables into a draft per network, and holds the host's draft filters.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return PostRenderer The renderer.
+	 */
+	public function renderer(): PostRenderer
+	{
+		return app( PostRenderer::class );
 	}
 
 	/**

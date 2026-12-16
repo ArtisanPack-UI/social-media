@@ -30,6 +30,7 @@ use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
 use ArtisanPackUI\SocialMedia\Publishing\PublishingSettings;
 use ArtisanPackUI\SocialMedia\Publishing\PublishingStatus;
 use ArtisanPackUI\SocialMedia\Publishing\SocialPublisher;
+use ArtisanPackUI\SocialMedia\Rendering\PostRenderer;
 use ArtisanPackUI\SocialMedia\Support\OpenPublishingGate;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
@@ -63,6 +64,7 @@ class SocialMediaServiceProvider extends ServiceProvider
 		$this->app->singleton( SocialMedia::class );
 		$this->app->singleton( MediaResolvers::class );
 		$this->app->singleton( MetricsSettings::class );
+		$this->app->singleton( PostRenderer::class );
 		$this->app->bind( HostResolver::class, SystemHostResolver::class );
 		$this->app->bind( TxtResolver::class, SystemTxtResolver::class );
 		$this->app->bind( PublishingGate::class, fn ( Application $app ): PublishingGate => $this->makeGate( $app ) );
