@@ -16,6 +16,8 @@ namespace ArtisanPackUI\SocialMedia\Networks\Bluesky;
 use ArtisanPackUI\SocialMedia\Models\SocialAccount;
 use ArtisanPackUI\SocialMedia\Networks\Contracts\NetworkClient;
 use ArtisanPackUI\SocialMedia\Networks\Contracts\NetworkDriver;
+use ArtisanPackUI\SocialMedia\Networks\Contracts\RevokesAuth;
+use ArtisanPackUI\SocialMedia\Networks\Exceptions\RejectedException;
 use ArtisanPackUI\SocialMedia\Networks\Network;
 use ArtisanPackUI\SocialMedia\Networks\NetworkCapabilities;
 
@@ -27,7 +29,7 @@ use ArtisanPackUI\SocialMedia\Networks\NetworkCapabilities;
  *
  * @since      1.0.0
  */
-class BlueskyDriver implements NetworkDriver
+class BlueskyDriver implements NetworkDriver, RevokesAuth
 {
 	/**
 	 * Creates the driver.
@@ -111,5 +113,32 @@ class BlueskyDriver implements NetworkDriver
 	public function authPayloadClass(): string
 	{
 		return BlueskyAuthPayload::class;
+	}
+
+	/**
+	 * Ends the account's stored session with `deleteSession`.
+	 *
+	 * The app password stays valid: only the user can delete it, in their
+	 * Bluesky settings. A session that's already gone counts as ended.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialAccount  $account  The account.
+	 *
+	 * @throws RejectedException When the PDS refuses the call or can't be reached.
+	 *
+	 * @return bool True when the session was ended, false when the account has no session.
+	 */
+	public function revokeAuth( SocialAccount $account ): bool
+	{
+		$auth = $account->auth;
+
+		if ( ! $auth instanceof BlueskyAuthPayload || '' === $auth->refreshJwt || '' === $auth->pdsUrl ) {
+			return false;
+		}
+
+		$this->auth->deleteSession( $auth );
+
+		return true;
 	}
 }
