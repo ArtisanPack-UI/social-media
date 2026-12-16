@@ -27,6 +27,7 @@ use ArtisanPackUI\SocialMedia\Networks\Capabilities\TextUnit;
 use ArtisanPackUI\SocialMedia\Networks\Contracts\AuthPayload;
 use ArtisanPackUI\SocialMedia\Networks\Contracts\NetworkClient;
 use ArtisanPackUI\SocialMedia\Networks\Contracts\NetworkDriver;
+use ArtisanPackUI\SocialMedia\Networks\Contracts\RevokesAuth;
 use ArtisanPackUI\SocialMedia\Networks\Data\AccountMetrics;
 use ArtisanPackUI\SocialMedia\Networks\Data\AccountProfile;
 use ArtisanPackUI\SocialMedia\Networks\Data\ConnectedAccount;
@@ -70,7 +71,7 @@ use Throwable;
  *
  * @since      1.0.0
  */
-class FakeSocialNetwork implements NetworkDriver
+class FakeSocialNetwork implements NetworkDriver, RevokesAuth
 {
 	/**
 	 * The key a fake uses when none is given.
@@ -145,6 +146,15 @@ class FakeSocialNetwork implements NetworkDriver
 	public const REFRESH_AUTH = 'refreshAuth';
 
 	/**
+	 * The RevokesAuth::revokeAuth() operation, which teardown calls.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var string
+	 */
+	public const REVOKE_AUTH = 'revokeAuth';
+
+	/**
 	 * Every operation a failure can be scripted for.
 	 *
 	 * @since 1.0.0
@@ -159,6 +169,7 @@ class FakeSocialNetwork implements NetworkDriver
 		self::FETCH_POST_METRICS,
 		self::VERIFY_AUTH,
 		self::REFRESH_AUTH,
+		self::REVOKE_AUTH,
 	];
 
 	/**
@@ -223,6 +234,24 @@ class FakeSocialNetwork implements NetworkDriver
 	 * @var (Closure(SocialAccount): AuthPayload)|null
 	 */
 	protected ?Closure $refreshUsing = null;
+
+	/**
+	 * Whether the network can revoke credentials, or null to follow the network.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var bool|null
+	 */
+	protected ?bool $revokes = null;
+
+	/**
+	 * The accounts whose credentials were revoked, in order.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var list<SocialAccount>
+	 */
+	protected array $revocations = [];
 
 	/**
 	 * Scripted failures, in the order they were added.
@@ -522,6 +551,53 @@ class FakeSocialNetwork implements NetworkDriver
 		$this->threads = $threads;
 
 		return $this;
+	}
+
+	/**
+	 * Sets whether revokeAuth() revokes anything.
+	 *
+	 * By default the fake follows the network: the replaced driver when it
+	 * implements RevokesAuth, no revoke for Tumblr, and a revoke otherwise.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  bool|null  $revokes  Whether credentials can be revoked, or null to follow the network.
+	 *
+	 * @return static The fake.
+	 */
+	public function withRevoke( ?bool $revokes = true ): static
+	{
+		$this->revokes = $revokes;
+
+		return $this;
+	}
+
+	/**
+	 * Revokes an account's credentials, as teardown asks a network to.
+	 *
+	 * Records the call, throws a failure scripted with failOn( REVOKE_AUTH ),
+	 * and otherwise records the revocation for assertRevoked(). Nothing about
+	 * the account is changed.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialAccount  $account  The account.
+	 *
+	 * @throws NetworkException When a failure is scripted.
+	 *
+	 * @return bool False when the network has no revoke (see withRevoke()), true otherwise.
+	 */
+	public function revokeAuth( SocialAccount $account ): bool
+	{
+		if ( ! $this->revokesAuth() ) {
+			return false;
+		}
+
+		$this->answer( self::REVOKE_AUTH, $account );
+
+		$this->revocations[] = $account;
+
+		return true;
 	}
 
 	/**
@@ -1209,6 +1285,55 @@ class FakeSocialNetwork implements NetworkDriver
 	}
 
 	/**
+	 * Gets the accounts whose credentials were revoked, in order.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return list<SocialAccount> The accounts.
+	 */
+	public function revocations(): array
+	{
+		return $this->revocations;
+	}
+
+	/**
+	 * Asserts that an account's credentials were revoked.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  int|SocialAccount|string|null  $account  The account, by model or key, or null for any.
+	 * @param  int|null                       $times    How many revokes to expect, or null for at least one.
+	 *
+	 * @return static The fake.
+	 */
+	public function assertRevoked( SocialAccount|int|string|null $account = null, ?int $times = null ): static
+	{
+		$count = count( array_filter( $this->revocations, fn ( SocialAccount $revoked ): bool => $this->sameAccount( $account, $revoked ) ) );
+
+		if ( null === $times ) {
+			PHPUnit::assertGreaterThan( 0, $count, sprintf( 'Expected credentials to be revoked on [%s]; none were.', $this->network ) );
+		} else {
+			PHPUnit::assertSame( $times, $count, sprintf( 'Expected %d revokes on [%s]; found %d.', $times, $this->network, $count ) );
+		}
+
+		return $this;
+	}
+
+	/**
+	 * Asserts that no credentials were revoked.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return static The fake.
+	 */
+	public function assertNothingRevoked(): static
+	{
+		PHPUnit::assertSame( [], $this->revocations, sprintf( 'Expected nothing revoked on [%s]; found %d revokes.', $this->network, count( $this->revocations ) ) );
+
+		return $this;
+	}
+
+	/**
 	 * Asserts that no idempotency key produced more than one post for the same account.
 	 *
 	 * Retries the network deduplicated pass. A retry after the idempotency
@@ -1577,6 +1702,21 @@ class FakeSocialNetwork implements NetworkDriver
 		$key = $account->getKey();
 
 		return null === $key ? 'object:' . spl_object_id( $account ) : 'key:' . $key;
+	}
+
+	/**
+	 * Checks whether revokeAuth() revokes, from withRevoke() or the network.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return bool Whether it revokes.
+	 */
+	protected function revokesAuth(): bool
+	{
+		return $this->revokes ?? match ( true ) {
+			null !== $this->original => $this->original instanceof RevokesAuth,
+			default                  => Network::TUMBLR !== $this->network,
+		};
 	}
 
 	/**

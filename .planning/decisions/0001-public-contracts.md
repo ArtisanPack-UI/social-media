@@ -391,7 +391,7 @@ The contracts above need a few things that other design issues own:
   - `social_accounts` needs an indexed, non-secret `credential_key` column for shared-grant refresh.
 - **#3:** the reaper and the retry backoff must leave Mastodon retries inside its one-hour idempotency window. A gate closed at `release()` leaves the post `held`. Whether a held post can later go `missed` is for #3 to decide.
 - **#4:** `NetworkDriver::capabilities()` takes an optional account so Mastodon limits come from the instance. Thread support is in both places: on the client (`SupportsThreads`) for behavior, and on `NetworkCapabilities` for the UI.
-- **#23:** teardown checks the publishing gate before revoking anything.
+- **#23:** teardown checks the publishing gate before revoking anything. As built, `AccountRevoker` checks it before starting and again before each network call. Revocation goes through an optional `RevokesAuth` driver contract, so `NetworkDriver` stays unchanged; Mastodon and Bluesky implement it, and Tumblr doesn't. It runs once per credential key.
 
 ## Alternatives considered
 

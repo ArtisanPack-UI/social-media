@@ -19,6 +19,7 @@ use ArtisanPackUI\SocialMedia\Console\Commands\PruneMetricsCommand;
 use ArtisanPackUI\SocialMedia\Console\Commands\PublishDueCommand;
 use ArtisanPackUI\SocialMedia\Console\Commands\RefreshAccountsCommand;
 use ArtisanPackUI\SocialMedia\Console\Commands\SyncMetricsCommand;
+use ArtisanPackUI\SocialMedia\Console\Commands\TeardownCommand;
 use ArtisanPackUI\SocialMedia\Contracts\PublishingGate;
 use ArtisanPackUI\SocialMedia\Media\MediaResolvers;
 use ArtisanPackUI\SocialMedia\Metrics\MetricsSettings;
@@ -91,6 +92,7 @@ class SocialMediaServiceProvider extends ServiceProvider
 				PublishDueCommand::class,
 				RefreshAccountsCommand::class,
 				SyncMetricsCommand::class,
+				TeardownCommand::class,
 			] );
 
 			$this->publishes( [
