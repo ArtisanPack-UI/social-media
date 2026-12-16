@@ -42,6 +42,7 @@ use BackedEnum;
 use Carbon\CarbonImmutable;
 use Closure;
 use DateTimeInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\Bus;
@@ -1167,14 +1168,14 @@ class SocialPublisher
 
 		$values = array_intersect_key( $model->getAttributes(), $changes );
 
-		$updated = $model->newQuery()
+		$guarded = static fn (): Builder => $model->newQuery()
 			->whereKey( $model->getKey() )
 			->whereIn( 'status', array_map( static fn ( BackedEnum $status ): int|string => $status->value, $from ) )
-			->when( null !== $constraint, $constraint )
-			->toBase()
-			->update( $values );
+			->when( null !== $constraint, $constraint );
 
-		if ( 1 !== $updated ) {
+		$updated = $guarded()->toBase()->update( $values );
+
+		if ( 1 !== $updated && ! $this->alreadyHolds( $guarded(), $values ) ) {
 			$model->setRawAttributes( $before );
 
 			return false;
@@ -1183,6 +1184,30 @@ class SocialPublisher
 		$model->syncOriginalAttributes( array_keys( $values ) );
 
 		return true;
+	}
+
+	/**
+	 * Checks whether a row that meets an update's conditions already holds its values.
+	 *
+	 * MySQL reports the rows an update changed, not the rows it matched, so
+	 * an update that writes the values a row already has reports zero. When
+	 * the row still meets the conditions and holds every value, the update
+	 * did what it was asked to, and isn't a lost race.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  Builder<Model>        $query   The update's conditions.
+	 * @param  array<string, mixed>  $values  The values the update wrote.
+	 *
+	 * @return bool Whether the row meets the conditions and holds every value.
+	 */
+	protected function alreadyHolds( Builder $query, array $values ): bool
+	{
+		foreach ( $values as $column => $value ) {
+			null === $value ? $query->whereNull( $column ) : $query->where( $column, $value );
+		}
+
+		return $query->exists();
 	}
 
 	/**
