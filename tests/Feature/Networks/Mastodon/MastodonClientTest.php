@@ -548,6 +548,43 @@ describe( 'other operations', function (): void {
 		expect( $metrics['1']->likes )->toBe( 4 );
 	} );
 
+	it( 'keeps batching after a chunk whose statuses are all gone', function (): void {
+		$size = MastodonClient::METRICS_BATCH_SIZE;
+
+		Http::fake( function ( Request $request ) use ( $size ) {
+			if ( 'id[]=' . ( $size + 1 ) === urldecode( (string) parse_url( $request->url(), PHP_URL_QUERY ) ) ) {
+				return Http::response( [ mastodonStatus( (string) ( $size + 1 ), [ 'favourites_count' => 7 ] ) ] );
+			}
+
+			return str_contains( $request->url(), '?' ) ? Http::response( [] ) : Http::response( [ 'error' => 'Record not found' ], 404 );
+		} );
+
+		$posts   = array_map( fn ( int $id ): PostReference => new PostReference( (string) $id ), range( 1, $size + 1 ) );
+		$metrics = ( $this->client )()->fetchPostMetrics( $posts );
+
+		expect( array_map( 'strval', array_keys( $metrics ) ) )->toBe( [ (string) ( $size + 1 ) ] )
+			->and( $metrics[ $size + 1 ]->likes )->toBe( 7 );
+
+		Http::assertSent( fn ( Request $request ): bool => 'id[]=' . ( $size + 1 ) === urldecode( (string) parse_url( $request->url(), PHP_URL_QUERY ) ) );
+		Http::assertSentCount( 1 + $size + 1 );
+	} );
+
+	it( 'stops batching once one-by-one reads find statuses an empty batch left out', function (): void {
+		$size = MastodonClient::METRICS_BATCH_SIZE;
+
+		Http::fake( function ( Request $request ) {
+			return str_contains( $request->url(), '?' ) ? Http::response( [] ) : Http::response( mastodonStatus( basename( $request->url() ) ) );
+		} );
+
+		$posts   = array_map( fn ( int $id ): PostReference => new PostReference( (string) $id ), range( 1, $size + 1 ) );
+		$metrics = ( $this->client )()->fetchPostMetrics( $posts );
+
+		expect( $metrics )->toHaveCount( $size + 1 );
+
+		Http::assertSentCount( 1 + $size + 1 );
+		Http::assertNotSent( fn ( Request $request ): bool => str_contains( urldecode( $request->url() ), 'id[]=' . ( $size + 1 ) ) );
+	} );
+
 	it( 'falls back to one call per status on servers before 4.3', function (): void {
 		Http::fake( [
 			'mastodon.example/api/v1/statuses?*' => Http::response( [ 'error' => 'Record not found' ], 404 ),
