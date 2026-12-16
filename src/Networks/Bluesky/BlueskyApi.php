@@ -34,7 +34,7 @@ use Illuminate\Support\Str;
  * Every request goes through SafeHttp, because the PDS comes from the
  * account's DID document (0001). Failures become the package's network exceptions:
  *
- * - A SafeHttp refusal is a non-retryable RejectedException, except an oversized response to a record write: that request was sent, so it's ambiguous.
+ * - A SafeHttp refusal is a non-retryable RejectedException, except a host that doesn't resolve (retryable, since nothing was sent) and an oversized response to a record write (ambiguous, since that request was sent).
  * - A connection that was never made (DNS, connect or TLS failure, a connect timeout, or a deadline spent before sending) is a retryable RejectedException, even for a record write.
  * - Any other connection failure or timeout (Laravel's ConnectionException, or a Guzzle transfer exception from older Laravel 12 releases) is an AmbiguousException for a record write, and a retryable RejectedException otherwise.
  * - 429 is a RateLimitedException, timed from `ratelimit-reset` (epoch seconds) or `Retry-After`.
@@ -243,6 +243,34 @@ class BlueskyApi
 	}
 
 	/**
+	 * Builds the exception for a session the PDS reports as not active.
+	 *
+	 * A PDS still answers `createSession`, `refreshSession` and `getSession`
+	 * for a deactivated, suspended or taken-down account, with `active: false`,
+	 * but refuses every write. An account that moved to another PDS is
+	 * deactivated on the old one.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  array<array-key, mixed>  $session    The decoded session response.
+	 * @param  string                   $host       The PDS host.
+	 * @param  string                   $operation  The operation.
+	 *
+	 * @return AuthenticationException The exception to throw.
+	 */
+	public static function inactive( array $session, string $host, string $operation ): AuthenticationException
+	{
+		$status  = is_string( $session['status'] ?? null ) ? $session['status'] : null;
+		$message = match ( $status ) {
+			'deactivated'            => __( 'The Bluesky account is deactivated on :host. Reactivate it, or reconnect it if it moved to another server.', [ 'host' => $host ] ),
+			'suspended', 'takendown' => __( 'The Bluesky account is suspended or taken down on :host.', [ 'host' => $host ] ),
+			default                  => __( 'The Bluesky account is not active on :host.', [ 'host' => $host ] ),
+		};
+
+		return new AuthenticationException( $message, Network::BLUESKY, $operation, null, [ 'host' => $host, 'xrpc_error' => 'AccountInactive', 'status' => $status ] );
+	}
+
+	/**
 	 * Classifies a SafeHttp refusal.
 	 *
 	 * @since 1.0.0
@@ -262,7 +290,9 @@ class BlueskyApi
 			return new AmbiguousException( $exception->getMessage(), Network::BLUESKY, $operation, null, $context, $exception );
 		}
 
-		return new RejectedException( $exception->getMessage(), Network::BLUESKY, $operation, false, null, $context, $exception );
+		$retryable = UnsafeRequestException::UNRESOLVABLE_HOST === $exception->reason;
+
+		return new RejectedException( $exception->getMessage(), Network::BLUESKY, $operation, $retryable, null, $context, $exception );
 	}
 
 	/**

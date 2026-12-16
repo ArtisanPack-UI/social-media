@@ -14,7 +14,7 @@ Network clients report failures with four exceptions from `ArtisanPackUI\SocialM
 
 | The network… | Exception | Counts as an attempt | What happens |
 |---|---|---|---|
-| refused the request, but it may work later (a 5xx on a non-post call, a connection that never reached the server) | `RejectedException` with `retryable` true | Yes | Back to `pending`, retried after the backoff delay. Fails as `rejected` once `max_attempts` is reached. |
+| refused the request, but it may work later (a 5xx on a non-post call, a connection that never reached the server, a host whose DNS lookup failed) | `RejectedException` with `retryable` true | Yes | Back to `pending`, retried after the backoff delay. Fails as `rejected` once `max_attempts` is reached. |
 | refused the request for good (validation error, post too long, forbidden) | `RejectedException` with `retryable` false | Yes | Fails as `rejected` with the network's message. |
 | rate-limited the request | `RateLimitedException` | No | Back to `pending`, retried at the network's `retryAt`. Fails as `rate_limited` if that's more than `max_rate_limit_wait_minutes` away. |
 | refused the credentials | `AuthenticationException` | Yes | The credentials are refreshed once and the segment re-sent. If that fails too, the target fails as `authentication` and the account moves to `reconnect_required`. |

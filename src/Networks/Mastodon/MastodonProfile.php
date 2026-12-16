@@ -58,15 +58,20 @@ final readonly class MastodonProfile
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param  array<array-key, mixed>  $account      The decoded account.
-	 * @param  string                   $instanceUrl  The instance URL.
-	 * @param  string                   $operation    The operation, for the exception.
+	 * The external id stays on the API host, which identifies the account in
+	 * the package. The handle uses the account domain, which differs on an
+	 * instance that serves its API from another host.
+	 *
+	 * @param  array<array-key, mixed>  $account        The decoded account.
+	 * @param  string                   $instanceUrl    The instance URL.
+	 * @param  string                   $operation      The operation, for the exception.
+	 * @param  string|null              $accountDomain  The domain accounts are named under, from MastodonApi::accountDomain(). Null uses the API host.
 	 *
 	 * @throws RejectedException When the account has no id.
 	 *
 	 * @return self The profile.
 	 */
-	public static function fromAccount( array $account, string $instanceUrl, string $operation ): self
+	public static function fromAccount( array $account, string $instanceUrl, string $operation, ?string $accountDomain = null ): self
 	{
 		$host = MastodonApi::hostOf( $instanceUrl );
 		$id   = $account['id'] ?? null;
@@ -87,7 +92,7 @@ final readonly class MastodonProfile
 		return new self(
 			accountId: (string) $id,
 			externalId: $id . '@' . $host,
-			handle: null === $username ? null : '@' . $username . '@' . $host,
+			handle: null === $username ? null : '@' . $username . '@' . ( $accountDomain ?? $host ),
 			displayName: self::string( $account, 'display_name' ) ?? $username,
 			avatarUrl: self::string( $account, 'avatar' ),
 			profileUrl: self::string( $account, 'url' ),

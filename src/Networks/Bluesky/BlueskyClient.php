@@ -308,7 +308,7 @@ class BlueskyClient implements NetworkClient, SupportsThreads
 	 *
 	 * @since 1.0.0
 	 *
-	 * @throws AuthenticationException|RejectedException When the session is refused or is for another account.
+	 * @throws AuthenticationException|RejectedException When the session is refused, is for another account, or the PDS reports the account as not active.
 	 *
 	 * @return AccountProfile The profile. `metadata` holds the DID and PDS URL.
 	 */
@@ -326,6 +326,10 @@ class BlueskyClient implements NetworkClient, SupportsThreads
 				$response->status(),
 				[ 'host' => $auth->host() ],
 			);
+		}
+
+		if ( false === ( $session['active'] ?? true ) ) {
+			throw BlueskyApi::inactive( $session, $auth->host(), 'verifyAuth' );
 		}
 
 		$handle = $this->verifiedHandle( $auth );
@@ -353,7 +357,8 @@ class BlueskyClient implements NetworkClient, SupportsThreads
 	 *
 	 * Tries `refreshSession` first. Its refresh JWT is spent once that
 	 * succeeds, so the caller must store the result. When the refresh JWT has
-	 * lapsed, the DID is resolved again (the account may have moved PDS) and a
+	 * lapsed, or the PDS reports the account as not active (deactivated after a
+	 * move), the DID is resolved again (the account may have moved PDS) and a
 	 * session is created with the app password. The password only follows a
 	 * move for `did:plc`, whose document changes only by a signed operation: a
 	 * `did:web` document is whatever its domain serves, and a domain that lapses
@@ -486,7 +491,7 @@ class BlueskyClient implements NetworkClient, SupportsThreads
 			try {
 				$rkey = BlueskyRecordKey::fromIdempotencyKey( $idempotencyKey, $probe );
 			} catch ( InvalidArgumentException $exception ) {
-				throw new RejectedException( $exception->getMessage(), Network::BLUESKY, $operation, false, null, [], $exception );
+				throw new RejectedException( __( 'The post could not be given a Bluesky record key. Its idempotency key must be a UUIDv7.' ), Network::BLUESKY, $operation, false, null, [], $exception );
 			}
 
 			$record = $this->getRecord( $auth, $auth->did, $rkey, $operation );

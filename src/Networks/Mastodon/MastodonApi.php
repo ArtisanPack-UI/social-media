@@ -33,7 +33,7 @@ use Illuminate\Support\Str;
  * Every request goes through SafeHttp, because the instance URL is
  * user-supplied (0001). Failures become the package's network exceptions:
  *
- * - A SafeHttp refusal is a non-retryable RejectedException whose message names only the host, except an oversized response to a status post: that request was sent, so it's ambiguous.
+ * - A SafeHttp refusal is a non-retryable RejectedException whose message names only the host, except a host that doesn't resolve (retryable, since nothing was sent) and an oversized response to a status post (ambiguous, since that request was sent).
  * - A connection that was never made (DNS, connect or TLS failure, a connect timeout, or a deadline spent before sending) is a retryable RejectedException, even for a status post.
  * - Any other connection failure or timeout is an AmbiguousException for a status post, and a retryable RejectedException otherwise.
  * - 429 is a RateLimitedException, timed from `Retry-After` or `X-RateLimit-Reset`.
@@ -153,7 +153,7 @@ class MastodonApi
 				$exception->getMessage(),
 				Network::MASTODON,
 				$operation,
-				false,
+				UnsafeRequestException::UNRESOLVABLE_HOST === $exception->reason,
 				null,
 				[ 'host' => $exception->host ?? $host, 'reason' => $exception->reason ],
 				$exception,
@@ -225,6 +225,26 @@ class MastodonApi
 	 */
 	public function instanceLimits( string $instanceUrl, ?string $token = null ): array
 	{
+		return static::extractLimits( $this->instance( $instanceUrl, $token ) );
+	}
+
+	/**
+	 * Reads an instance's document.
+	 *
+	 * Reads `GET /api/v2/instance`, falling back to `GET /api/v1/instance` on
+	 * servers before Mastodon 4.0, which answer the v2 path with 404 or 410.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string       $instanceUrl  The instance URL.
+	 * @param  string|null  $token        An access token, for instances that only describe themselves to signed-in apps.
+	 *
+	 * @throws RejectedException When the instance can't be read.
+	 *
+	 * @return array<array-key, mixed> The decoded document.
+	 */
+	public function instance( string $instanceUrl, ?string $token = null ): array
+	{
 		$host = static::hostOf( $instanceUrl );
 
 		try {
@@ -237,7 +257,44 @@ class MastodonApi
 			$response = $this->send( 'GET', $instanceUrl, '/api/v1/instance', 'instance', [], $token );
 		}
 
-		return static::extractLimits( $this->json( $response, $host, 'instance' ) );
+		return $this->json( $response, $host, 'instance' );
+	}
+
+	/**
+	 * Gets the domain an instance's accounts are named under.
+	 *
+	 * Mastodon can serve its API from one host (`WEB_DOMAIN`) and name its
+	 * accounts under another (`LOCAL_DOMAIN`), such as `social.example.com`
+	 * and `@me@example.com`. The instance document gives that domain as
+	 * `domain` (v2) or `uri` (v1). It's used only when the API host is that
+	 * domain or one of its subdomains, so an instance can't name its accounts
+	 * under someone else's domain.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  array<array-key, mixed>  $instance     The decoded `/api/v2/instance` or `/api/v1/instance` body.
+	 * @param  string                   $instanceUrl  The instance URL.
+	 *
+	 * @return string The account domain, or the API host when the document names none that can be trusted.
+	 */
+	public static function accountDomain( array $instance, string $instanceUrl ): string
+	{
+		$host   = strtolower( static::hostOf( $instanceUrl ) );
+		$domain = $instance['domain'] ?? $instance['uri'] ?? null;
+
+		if ( ! is_string( $domain ) ) {
+			return $host;
+		}
+
+		$domain = strtolower( trim( $domain ) );
+		$domain = (string) preg_replace( '#^[a-z][a-z0-9+.-]*://#', '', $domain );
+		$domain = rtrim( explode( '/', $domain, 2 )[0], '.' );
+
+		if ( '' === $domain || ! str_contains( $domain, '.' ) || false === filter_var( $domain, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME ) ) {
+			return $host;
+		}
+
+		return $host === $domain || str_ends_with( $host, '.' . $domain ) ? $domain : $host;
 	}
 
 	/**

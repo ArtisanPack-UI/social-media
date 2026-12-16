@@ -66,7 +66,7 @@ Stateless helpers for connecting a Mastodon account with OAuth. Your app owns th
 | `normalizeInstanceUrl( string $input )` | `string` | Normalizes an instance an admin typed, a bare host or a URL, to `https://host` (with a port when it isn't the default). Throws `RejectedException`, with a message safe to show, when it isn't usable. Needs DNS. |
 | `registerApp( string $instanceUrl, string $clientName, array $redirectUris, ?string $website = null, array $scopes = self::DEFAULT_SCOPES )` | [`MastodonAppRegistration`](#mastodonappregistration) | Registers an app with `POST /api/v1/apps`. Store the result, once per instance. Throws `InvalidArgumentException` with no redirect URI, `RejectedException` when the instance refuses. |
 | `authorizeUrl( MastodonAppRegistration $app, string $redirectUri, string $state, ?string $codeChallenge = null )` | `string` | The authorization URL. `$codeChallenge` is a PKCE S256 challenge, for Mastodon 4.3 and later. Throws `InvalidArgumentException` when the redirect URI isn't registered. |
-| `exchangeCode( MastodonAppRegistration $app, string $code, string $redirectUri, ?string $codeVerifier = null )` | `ConnectedAccount` | Exchanges the code for a token, then reads the account and the instance's limits (into `metadata.instance_limits`). Revokes the token if a read fails. Throws `AuthenticationException` or `RejectedException` when the instance refuses. |
+| `exchangeCode( MastodonAppRegistration $app, string $code, string $redirectUri, ?string $codeVerifier = null )` | `ConnectedAccount` | Exchanges the code for a token, then reads the account and the instance's limits (into `metadata.instance_limits`). The handle uses the instance's account domain when the API is served from a subdomain of it. Revokes the token if a read fails. Throws `AuthenticationException` or `RejectedException` when the instance refuses. |
 | `revoke( MastodonAppRegistration $app, string $accessToken )` | `void` | Revokes a token with `POST /oauth/revoke`. A token that's already revoked isn't an error. Throws `RejectedException` when the instance refuses. |
 | `registrationFor( MastodonAuthPayload $auth )` | `MastodonAppRegistration` | The registration a stored payload was issued by. Its redirect URIs are unknown, so it can only revoke. Throws `InvalidArgumentException` when the payload's instance URL isn't an http(s) origin. |
 
@@ -162,12 +162,12 @@ Publishes to, reads from and deletes on one Mastodon account. Implements `Networ
 
 | Method | Returns | Description |
 |---|---|---|
-| `publish( PublishRequest $request )` | `PublishedPost` | Posts a segment as a top-level status, with its `Idempotency-Key`. |
+| `publish( PublishRequest $request )` | `PublishedPost` | Posts a segment as a top-level status, with its `Idempotency-Key`. The reference's url is the status `url`, or its `uri` when `url` isn't an http(s) URL, and null when neither is. |
 | `publishReply( PublishRequest $request, ReplyContext $replyTo )` | `PublishedPost` | Posts a segment as a reply, with `in_reply_to_id`. |
 | `delete( PostReference $post )` | `void` | Deletes a status. One that's already gone counts as deleted. |
 | `fetchAccountMetrics()` | `AccountMetrics` | Followers, following and status count. |
 | `fetchPostMetrics( array $posts )` | `array<array-key, PostMetrics>` | Favourites, boosts, replies and quotes, keyed by status id. Batched on Mastodon 4.3 and later, one status at a time otherwise. Deleted or hidden statuses are left out. Numeric ids become int keys, so look metrics up by id. |
-| `verifyAuth()` | `AccountProfile` | Proves the token works and returns the profile, with the instance's current limits in `metadata.instance_limits`. |
+| `verifyAuth()` | `AccountProfile` | Proves the token works and returns the profile, with the instance's current limits in `metadata.instance_limits`. The handle uses the instance's account domain when the API is served from a subdomain of it. |
 | `refreshAuth()` | `AuthPayload` | Returns the stored payload unchanged. |
 | `idempotency()` | `IdempotencyGuarantee` | One hour. |
 
@@ -230,13 +230,13 @@ Stateless helpers for connecting a Bluesky account with an app password. The acc
 |---|---|---|
 | `resolveHandle( string $handle )` | [`BlueskyIdentity`](#blueskyidentity) | Resolves a handle, with or without `@`, to its DID and PDS, verified both ways. Throws `RejectedException` when it doesn't resolve or isn't claimed by its DID. |
 | `createSession( string $identifier, string $appPassword )` | `ConnectedAccount` | Signs in with a handle or DID and an app password, then reads the profile. The external id is the DID, and `metadata` holds `did` and `pds_url`. |
-| `refreshSession( BlueskyAuthPayload $auth )` | `BlueskyAuthPayload` | Exchanges the refresh JWT for a new session. The old refresh JWT is spent, so store the result. Throws `AuthenticationException` when the refresh JWT is expired or revoked, `RejectedException` otherwise. |
+| `refreshSession( BlueskyAuthPayload $auth )` | `BlueskyAuthPayload` | Exchanges the refresh JWT for a new session. The old refresh JWT is spent, so store the result. Throws `AuthenticationException` when the refresh JWT is expired or revoked, or the PDS reports the account as not active (`context['xrpc_error']` is `AccountInactive`), `RejectedException` otherwise. |
 | `deleteSession( BlueskyAuthPayload $auth )` | `bool` | Ends a session. `false` when there was no session or the PDS refused its credentials. Throws `RejectedException` for other refusals. |
-| `startSession( BlueskyIdentity $identity, string $appPassword, string $operation )` | `BlueskyAuthPayload` | Creates a session on a resolved identity's PDS. `$operation` names the call in exceptions. `createSession()` uses it; you normally won't. Throws `AuthenticationException` when the PDS refuses, `RejectedException` when the session is for another account or wasn't made with an app password. |
+| `startSession( BlueskyIdentity $identity, string $appPassword, string $operation )` | `BlueskyAuthPayload` | Creates a session on a resolved identity's PDS. `$operation` names the call in exceptions. `createSession()` uses it; you normally won't. Throws `AuthenticationException` when the PDS refuses or reports the account as not active, `RejectedException` when the session is for another account or wasn't made with an app password. |
 
 `createSession()` throws:
 
-- `AuthenticationException` when the PDS refuses the credentials.
+- `AuthenticationException` when the PDS refuses the credentials, or reports the account as deactivated, suspended or taken down.
 - `RateLimitedException` when the PDS is limiting sign-ins.
 - `RejectedException` when the identifier can't be resolved, or the password isn't an app password. The message is safe to show.
 
@@ -345,8 +345,8 @@ Posts are written under a record key derived from the segment's idempotency key,
 | `delete( PostReference $post )` | `void` | Deletes a post. One that's already gone counts as deleted. |
 | `fetchAccountMetrics()` | `AccountMetrics` | Followers, following and post count. |
 | `fetchPostMetrics( array $posts )` | `array<string, PostMetrics>` | Likes, reposts, replies and quotes, keyed by AT-URI, 25 posts a call. Deleted or hidden posts are left out. |
-| `verifyAuth()` | `AccountProfile` | Proves the session works. `metadata` holds the DID and PDS URL. |
-| `refreshAuth()` | `AuthPayload` | Refreshes the session, or starts one from the stored app password when the refresh JWT has lapsed, following a PDS move for `did:plc` only. Store the result: the old refresh JWT is spent. |
+| `verifyAuth()` | `AccountProfile` | Proves the session works. `metadata` holds the DID and PDS URL. Throws `AuthenticationException` when the PDS reports the account as not active. |
+| `refreshAuth()` | `AuthPayload` | Refreshes the session, or starts one from the stored app password when the refresh JWT has lapsed or the PDS reports the account as not active, following a PDS move for `did:plc` only. Store the result: the old refresh JWT is spent. |
 | `idempotency()` | `IdempotencyGuarantee` | Permanent. |
 
 ### BlueskyCapabilities
@@ -390,6 +390,24 @@ The `bluesky` counting rule, implementing [`TextCounter`](network-contracts.md):
 | `blocks( string $sentText )` | `list<string>` | The whole text as one block. |
 | `shorten( string $text )` | `string` | The text with every link shortened. |
 | `shortUrl( string $url )` | `string` | One URL shortened. Anything that isn't an http(s) URL comes back unchanged. |
+
+### TxtResolver
+
+`ArtisanPackUI\SocialMedia\Networks\Bluesky\TxtResolver`
+
+The interface handle resolution uses to read a handle's `_atproto` DNS TXT records. The package binds an implementation that asks the nameservers in `/etc/resolv.conf` over UDP and gives up after `bluesky.dns_timeout` seconds. Bind your own to use another resolver, such as DNS over HTTPS. A lookup should return quickly: a slow one holds up connect forms, health checks and refresh jobs.
+
+```php
+use ArtisanPackUI\SocialMedia\Networks\Bluesky\TxtResolver;
+
+$this->app->bind( TxtResolver::class, MyTxtResolver::class );
+```
+
+**Since:** 1.0.0
+
+| Method | Returns | Description |
+|---|---|---|
+| `lookup( string $name )` | `list<string>` | The TXT records' text for `$name`, such as `_atproto.alice.example.com`, with a record's split strings joined. Empty when there are none or the lookup fails. |
 
 ## Tumblr
 

@@ -229,8 +229,9 @@ class MastodonAuth
 				$host,
 				'exchangeCode',
 			);
-			$profile = MastodonProfile::fromAccount( $account, $app->instanceUrl, 'exchangeCode' );
-			$limits  = $this->api->instanceLimits( $app->instanceUrl, $accessToken );
+			$instance = $this->api->instance( $app->instanceUrl, $accessToken );
+			$profile  = MastodonProfile::fromAccount( $account, $app->instanceUrl, 'exchangeCode', MastodonApi::accountDomain( $instance, $app->instanceUrl ) );
+			$limits   = MastodonApi::extractLimits( $instance );
 		} catch ( RejectedException $exception ) {
 			$this->revokeQuietly( $app, $accessToken );
 

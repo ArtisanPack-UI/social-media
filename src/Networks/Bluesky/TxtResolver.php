@@ -16,14 +16,15 @@ namespace ArtisanPackUI\SocialMedia\Networks\Bluesky;
 /**
  * Looks up DNS TXT records, for `_atproto` handle resolution.
  *
- * Bound to SystemTxtResolver. Tests bind a fake.
+ * Bound to SystemTxtResolver, which gives up after
+ * `social-media.bluesky.dns_timeout` seconds. Bind another implementation to
+ * use a different resolver. A lookup should return quickly, because a slow one
+ * holds up connect forms, health checks and refresh jobs.
  *
  * @package    ArtisanPack_UI
  * @subpackage SocialMedia
  *
  * @since      1.0.0
- *
- * @internal
  */
 interface TxtResolver
 {
