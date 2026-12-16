@@ -16,7 +16,9 @@ meta_description: Install the package, run its migrations, publish its config, a
 - Imagick or GD, to post images. Imagick is used when it's installed.
 - A cache store with atomic locks that every server shares, such as `redis` or `database`.
 
-The `intl` extension is optional. When it's loaded, the package uses it to count characters and to convert international domain names.
+The `intl` extension is optional. When it's loaded, the package uses it to count characters and to convert international domain names. The `exif` extension is optional too: with it, JPEGs taken sideways are rotated upright before upload.
+
+Composer requires `ext-curl`, and suggests `ext-imagick`, `ext-gd`, `ext-intl` and `ext-exif`.
 
 ## Install with Composer
 
