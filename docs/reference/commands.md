@@ -77,7 +77,7 @@ Deletes metrics past their retention. Schedule it daily.
 It deletes daily follower snapshots older than `metrics.account_retention_days` and post totals last synced more than `metrics.target_retention_days` ago, `metrics.prune_chunk_size` rows per statement. A retention of `null` keeps that table's rows forever. It never calls a network, so it runs while the publishing gate is closed too. Running it twice deletes nothing more.
 
 ```text
-Deleted 120 follower snapshots and 36 post metrics.
+Deleted 120 follower snapshots. Deleted 36 post metrics.
 ```
 
 **Since:** 1.0.0
