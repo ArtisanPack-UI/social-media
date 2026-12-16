@@ -69,6 +69,8 @@ class SyncMetricsCommand extends Command
 	 * @param  int            $jitter   The longest delay, in seconds.
 	 *
 	 * @return int The delay, from 0 to $jitter seconds.
+	 *
+	 * @internal
 	 */
 	public static function jitterFor( SocialAccount $account, int $jitter ): int
 	{

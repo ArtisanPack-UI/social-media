@@ -46,7 +46,7 @@ Dispatched 2 due, 0 missed; reaper requeued 0, failed 0, re-dispatched 0 and rol
 
 Copies follower counts and post engagement into the package's tables. Schedule it hourly.
 
-While the publishing gate is open, it queues a `SyncAccountMetrics` and a `SyncTargetMetrics` job for every `connected` account. Both are delayed by the account's jitter, from 0 to `metrics.jitter_seconds`, which stays the same from run to run, so accounts don't all call their networks at the top of the hour. Post totals are synced for posts published within the last `metrics.window_days`. While the gate is closed, it warns with the gate's reason and queues nothing.
+While the publishing gate is open, it queues a `SyncAccountMetrics` and a `SyncTargetMetrics` job for every `connected` account. Both are delayed by the account's jitter, from 0 to `metrics.jitter_seconds`, which stays the same from run to run (the `crc32` of the account id modulo `jitter_seconds + 1`), so accounts don't all call their networks at the top of the hour. Post totals are synced for posts published within the last `metrics.window_days`. While the gate is closed, it warns with the gate's reason and queues nothing.
 
 ```text
 Queued metrics syncs for 4 accounts.
