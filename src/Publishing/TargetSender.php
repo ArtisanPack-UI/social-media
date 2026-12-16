@@ -466,6 +466,7 @@ class TargetSender
 			media: $media->for( $segment->getKey() ),
 			link: 0 === $index ? $this->linkCard( $target, $media->thumbnail() ) : null,
 			position: $index,
+			language: $target->post->language,
 		);
 	}
 

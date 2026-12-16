@@ -32,6 +32,7 @@ $post = SocialPost::create( [
 	'source_type'        => 'article',
 	'source_id'          => (string) $article->id,
 	'created_by_user_id' => (string) auth()->id(),
+	'language'           => 'en',
 ] );
 
 $mastodon = SocialAccount::where( 'network', 'mastodon' )->firstOrFail();
@@ -58,6 +59,8 @@ $post->addTarget(
 | `$segments` | `string\|array` | One body for a single post, or a list of segments for a thread. Each item is a body string or `[ 'body' => …, 'media' => […] ]`. |
 | `$link` | `string\|null` | The link to share. |
 | `$linkPreview` | `array\|null` | `title`, `description` and `image_media_id` for the link card. |
+
+Set `language` to the post's BCP-47 language tag, such as `en` or `pt-BR`. Bluesky uses it for its language feeds and filters, and Mastodon for its language filters and translation. Tumblr has no post language and ignores it. Leave it null when you don't know it. It's trimmed, an empty value is stored as null, and like the rest of the content it can only change while the post is editable.
 
 A new post starts as a `draft`. Its status and due time aren't mass-assignable: they only change through the publisher, as described below.
 
@@ -214,7 +217,7 @@ A post that is sending or finished can't be canceled. To take a published post d
 
 ## Copy a post
 
-`duplicate()` copies a post in any status as a new `draft`. The copy keeps the source record, the author, every target and its content. It has no date, every target is `pending`, and every segment gets a new idempotency key, so the networks treat it as a new post.
+`duplicate()` copies a post in any status as a new `draft`. The copy keeps the source record, the author, the language, every target and its content. It has no date, every target is `pending`, and every segment gets a new idempotency key, so the networks treat it as a new post.
 
 ```php
 $copy = SocialMedia::publisher()->duplicate( $post );

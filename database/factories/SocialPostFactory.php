@@ -58,7 +58,22 @@ class SocialPostFactory extends Factory
 			'status'             => PostStatus::Draft,
 			'scheduled_at'       => null,
 			'created_by_user_id' => null,
+			'language'           => null,
 		];
+	}
+
+	/**
+	 * A post in a language.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string  $language  A BCP-47 tag, such as `en` or `pt-BR`.
+	 *
+	 * @return static The factory.
+	 */
+	public function inLanguage( string $language ): static
+	{
+		return $this->state( [ 'language' => $language ] );
 	}
 
 	/**

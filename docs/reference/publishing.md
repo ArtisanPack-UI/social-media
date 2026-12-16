@@ -98,7 +98,7 @@ SocialMedia::publisher()->retryTarget( $target );
 
 #### `duplicate()`
 
-Copies a post as a new `draft`. The copy keeps the source record (`source_type`, `source_id`), the author and every target, including targets on accounts that are no longer connected. Its targets are `pending` with no attempts, its `scheduled_at` is `null`, and each segment gets a new idempotency key.
+Copies a post as a new `draft`. The copy keeps the source record (`source_type`, `source_id`), the author, the `language` and every target, including targets on accounts that are no longer connected. Its targets are `pending` with no attempts, its `scheduled_at` is `null`, and each segment gets a new idempotency key.
 
 | Parameter | Type | Description |
 |---|---|---|

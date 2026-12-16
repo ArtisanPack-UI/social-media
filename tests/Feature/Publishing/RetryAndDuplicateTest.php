@@ -181,3 +181,9 @@ it( 'retries a target whose cached post relation is stale', function (): void {
 	expect( $target->fresh()->status )->toBe( TargetStatus::Pending )
 		->and( $target->post->fresh()->status )->toBe( PostStatus::Publishing );
 } );
+
+it( 'keeps the language when it duplicates a post', function (): void {
+	$copy = app( SocialPublisher::class )->duplicate( SocialPost::factory()->inLanguage( 'de' )->create() );
+
+	expect( $copy->language )->toBe( 'de' );
+} );

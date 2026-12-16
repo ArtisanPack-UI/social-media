@@ -46,6 +46,7 @@ use InvalidArgumentException;
  * @property PostStatus           $status
  * @property CarbonImmutable|null $scheduled_at
  * @property string|null          $created_by_user_id
+ * @property string|null          $language
  * @property CarbonImmutable|null $created_at
  * @property CarbonImmutable|null $updated_at
  */
@@ -93,6 +94,7 @@ class SocialPost extends Model
 		'source_type',
 		'source_id',
 		'created_by_user_id',
+		'language',
 	];
 
 	/**
@@ -162,6 +164,32 @@ class SocialPost extends Model
 	}
 
 	/**
+	 * Sets the post's language: a BCP-47 tag such as `en` or `pt-BR`, sent to networks that take one.
+	 *
+	 * Validated loosely: the tag is trimmed, and an empty one is stored as
+	 * null. Its format isn't checked, so a network may refuse a tag it
+	 * doesn't know.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string|null  $value  The tag, or null for none.
+	 *
+	 * @throws InvalidArgumentException When the tag is longer than 35 characters.
+	 *
+	 * @return void
+	 */
+	public function setLanguageAttribute( ?string $value ): void
+	{
+		$value = null === $value ? '' : trim( $value );
+
+		if ( strlen( $value ) > 35 ) {
+			throw new InvalidArgumentException( 'A post\'s language must be a BCP-47 tag of at most 35 characters.' );
+		}
+
+		$this->attributes['language'] = '' === $value ? null : $value;
+	}
+
+	/**
 	 * Adds a target for an account, with its segments, in one transaction.
 	 *
 	 * @since 1.0.0
@@ -195,14 +223,16 @@ class SocialPost extends Model
 	}
 
 	/**
-	 * Boots the model: fires PostCreated for every new post, and refuses to delete a post while it's `publishing`.
+	 * Boots the model: fires PostCreated for every new post, refuses to change
+	 * its language once its content can't change, and refuses to delete a
+	 * post while it's `publishing`.
 	 *
 	 * The status is read fresh, so a stale in-memory copy can't let a delete
 	 * through while a send is in flight.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @throws IllegalTransitionException When the post is being deleted while it's `publishing`.
+	 * @throws IllegalTransitionException When the language changes outside the editable statuses, or the post is deleted while it's `publishing`.
 	 *
 	 * @return void
 	 */
@@ -210,6 +240,12 @@ class SocialPost extends Model
 	{
 		static::created( static function ( self $post ): void {
 			Event::dispatch( new PostCreated( $post ) );
+		} );
+
+		static::updating( static function ( self $post ): void {
+			if ( $post->isDirty( 'language' ) ) {
+				EditGuard::ensurePostEditable( static::query()->findOrFail( $post->getKey() ), 'edit' );
+			}
 		} );
 
 		static::deleting( static function ( self $post ): void {

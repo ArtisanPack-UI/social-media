@@ -288,6 +288,7 @@ class MastodonClient implements NetworkClient, SupportsThreads
 			'status'         => '' === $request->body ? null : $request->body,
 			'media_ids'      => [] === $mediaIds ? null : $mediaIds,
 			'in_reply_to_id' => $inReplyTo,
+			'language'       => $request->language,
 		], static fn ( mixed $value ): bool => null !== $value );
 
 		$response = $this->api->send(

@@ -345,7 +345,7 @@ class SocialPublisher
 	/**
 	 * Copies a post, in any status, as a new draft.
 	 *
-	 * The copy keeps the source record, the author, the targets (including
+	 * The copy keeps the source record, the author, the language, the targets (including
 	 * ones on accounts that are no longer connected) and their content. It has
 	 * no date, every target is `pending` with no attempts, and every segment
 	 * gets a new idempotency key, so the networks treat it as a new post.
@@ -364,6 +364,7 @@ class SocialPublisher
 				'source_type'        => $post->source_type,
 				'source_id'          => $post->source_id,
 				'created_by_user_id' => $post->created_by_user_id,
+				'language'           => $post->language,
 			] );
 
 			$targets = $post->targets()->with( 'segments' )->orderBy( 'id' )->get();

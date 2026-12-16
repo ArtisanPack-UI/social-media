@@ -23,6 +23,7 @@ use ArtisanPackUI\SocialMedia\Networks\Data\PublishedPost;
 use ArtisanPackUI\SocialMedia\Publishing\TargetSender;
 use ArtisanPackUI\SocialMedia\Testing\FakeAuthPayload;
 use ArtisanPackUI\SocialMedia\Testing\FakeFailure;
+use ArtisanPackUI\SocialMedia\Testing\FakePost;
 use ArtisanPackUI\SocialMedia\Testing\FakeSocialNetwork;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -1104,4 +1105,19 @@ it( 'caps a retry\'s queue delay at 15 minutes on SQS', function (): void {
 	expect( $target->fresh()->status )->toBe( TargetStatus::Pending );
 	Bus::assertDispatchedTimes( PublishToTarget::class, 2 );
 	$this->fake->assertPosted( 'Hello world', 0 );
+} );
+
+it( 'sends the post\'s language with every segment', function (): void {
+	$target = publishingTarget( [ 'Uno', 'Dos' ] );
+	forceStatus( $target->post, PostStatus::Publishing, [ 'language' => 'es' ] );
+
+	runTarget( $target );
+
+	expect( array_map( fn ( FakePost $post ): ?string => $post->language(), $this->fake->posts() ) )->toBe( [ 'es', 'es' ] );
+} );
+
+it( 'sends no language when the post has none', function (): void {
+	runTarget( publishingTarget() );
+
+	$this->fake->assertPosted( fn ( FakePost $post ): bool => null === $post->language(), 1 );
 } );

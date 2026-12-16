@@ -364,6 +364,7 @@ One segment to publish. The job sends the same request unchanged on every retry.
 | `$media` | `list<PreparedMedia>` | Images to attach, in order, already within the network's limits. Default `[]`. |
 | `$link` | `LinkCard\|null` | The target's link and preview, on segment 0 only, when the target has a link. The client handles it as its `LinkBehavior` says. |
 | `$position` | `int` | The segment's 0-based position in its thread. Default 0. |
+| `$language` | `string\|null` | The post's language, a BCP-47 tag such as `en` or `pt-BR`, or null when the post has none. Send it where the network takes a language, such as Bluesky's `langs` or Mastodon's `language`, and ignore it otherwise. Its format isn't checked. Default null. |
 
 ### `PublishedPost`
 

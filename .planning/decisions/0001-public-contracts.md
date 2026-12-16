@@ -145,7 +145,7 @@ Replies are a separate method on a capability interface, not a nullable argument
 
 | Class | Fields | Notes |
 |---|---|---|
-| `PublishRequest` | `idempotencyKey: string`, `body: string`, `media: list<PreparedMedia>`, `link: ?LinkCard`, `position: int` | `link` is set on segment 0 only. The job sends the request unchanged on every retry. |
+| `PublishRequest` | `idempotencyKey: string`, `body: string`, `media: list<PreparedMedia>`, `link: ?LinkCard`, `position: int`, `language: ?string` | `link` is set on segment 0 only. `language` is the post's BCP-47 tag, or null. The job sends the request unchanged on every retry. |
 | `PreparedMedia` | `path: string`, `mime: string`, `altText: ?string`, `width: int`, `height: int`, `bytes: int` | Already within the network's limits (`ImagePreparer`, #13). The client uploads it through its own `{Name}MediaUploader` as part of `publish()`. |
 | `LinkCard` | `url: string`, `title: ?string`, `description: ?string`, `thumbnail: ?PreparedMedia` | Built from the target's `link_preview`. Bluesky renders an external embed from it. Mastodon ignores everything but the URL in the body. Tumblr uses a link block. |
 | `PostReference` | `id: string`, `url: ?string`, `meta: array<string, scalar>` | `id` is the network's id: the Mastodon status id, the Bluesky AT-URI or the Tumblr post id. `meta` holds what threading needs beyond the id, such as the Bluesky `cid`. |
