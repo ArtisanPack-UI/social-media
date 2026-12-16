@@ -15,6 +15,7 @@ namespace ArtisanPackUI\SocialMedia\Testing;
 
 use ArtisanPackUI\SocialMedia\Networks\Contracts\AuthPayload;
 use Carbon\CarbonImmutable;
+use SensitiveParameter;
 
 /**
  * A network-neutral payload for tests and factories.
@@ -49,11 +50,31 @@ final readonly class FakeAuthPayload implements AuthPayload
 	 * @param  CarbonImmutable|null  $expiresAt     When the access token expires, or null.
 	 */
 	public function __construct(
-		public string $accessToken,
-		public ?string $refreshToken = null,
+		#[SensitiveParameter] public string $accessToken,
+		#[SensitiveParameter] public ?string $refreshToken = null,
 		public string $grant = 'fake',
 		public ?CarbonImmutable $expiresAt = null,
 	) {
+	}
+
+	/**
+	 * Gets the payload's fields for var_dump(), print_r() and debug dumps.
+	 *
+	 * Secret values are replaced with `[redacted]`, so a dump in a log, a
+	 * debug bar or Telescope never shows them.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return array<string, mixed> The fields, with secrets redacted.
+	 */
+	public function __debugInfo(): array
+	{
+		return [
+			'accessToken'  => self::redacted( $this->accessToken ),
+			'refreshToken' => self::redacted( $this->refreshToken ),
+			'grant'        => $this->grant,
+			'expiresAt'    => $this->expiresAt,
+		];
 	}
 
 	/**
@@ -127,5 +148,19 @@ final readonly class FakeAuthPayload implements AuthPayload
 			'grant'         => $this->grant,
 			'expires_at'    => $this->expiresAt?->utc()->toIso8601String(),
 		];
+	}
+
+	/**
+	 * Redacts a secret for a debug dump.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string|null  $value  The secret.
+	 *
+	 * @return string|null `[redacted]`, or the value itself when it's empty or null.
+	 */
+	private static function redacted( ?string $value ): ?string
+	{
+		return null === $value || '' === $value ? $value : '[redacted]';
 	}
 }

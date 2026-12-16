@@ -31,13 +31,19 @@ namespace App\SocialNetworks\Acme;
 
 use ArtisanPackUI\SocialMedia\Networks\Contracts\AuthPayload;
 use Carbon\CarbonImmutable;
+use SensitiveParameter;
 
 final readonly class AcmeAuthPayload implements AuthPayload
 {
 	public function __construct(
-		public string $accessToken,
+		#[SensitiveParameter] public string $accessToken,
 		public string $userId,
 	) {
+	}
+
+	public function __debugInfo(): array
+	{
+		return [ 'accessToken' => '[redacted]', 'userId' => $this->userId ];
 	}
 
 	public static function fromArray( array $data ): static
@@ -74,6 +80,7 @@ final readonly class AcmeAuthPayload implements AuthPayload
 - **`credentialKey()`** identifies the grant, not the account. When one sign-in covers several accounts (as a Tumblr login covers several blogs), give them all the same key: refreshes are locked per key and written to every account that shares it, so a single-use refresh token is never spent twice.
 - **`expiresAt()`** returns null for tokens that don't expire. When it returns a time, the package calls `refreshAuth()` once the credentials are within five minutes of it, before publishing and from `social-media:refresh-accounts`.
 - **`version()`** and the `v` key let a later release of your driver recognize and migrate rows it stored earlier.
+- **`#[SensitiveParameter]` and `__debugInfo()`** keep the secrets out of logs. Mark every secret parameter, in the payload's constructor and in any helper that takes a token, password or OAuth code, so a stack trace in the log or in `failed_jobs` shows `Object(SensitiveParameterValue)` instead of the first characters of the secret. `__debugInfo()` hides them from `var_dump()`, `print_r()` and Xdebug.
 
 ## Capabilities
 

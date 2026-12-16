@@ -23,6 +23,7 @@ use Illuminate\Http\Client\Response;
 use InvalidArgumentException;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use SensitiveParameter;
 use Throwable;
 
 /**
@@ -190,7 +191,7 @@ class SafeHttp
 	 *
 	 * @return Response The response, with its body fully read.
 	 */
-	public function get( string $url, array $query = [], array $headers = [] ): Response
+	public function get( string $url, array $query = [], #[SensitiveParameter] array $headers = [] ): Response
 	{
 		return $this->send( 'GET', $url, array_filter( [ 'query' => $query, 'headers' => $headers ], fn ( array $value ): bool => [] !== $value ) );
 	}
@@ -211,7 +212,7 @@ class SafeHttp
 	 *
 	 * @return Response The response, with its body fully read.
 	 */
-	public function send( string $method, string $url, array $options = [] ): Response
+	public function send( string $method, string $url, #[SensitiveParameter] array $options = [] ): Response
 	{
 		$unknown = array_diff( array_keys( $options ), self::OPTIONS );
 
@@ -600,7 +601,7 @@ class SafeHttp
 	 *
 	 * @return Response The response.
 	 */
-	protected function dispatch( string $method, SafeUrl $target, array $options, float $timeout, ?int $maxBytes ): Response
+	protected function dispatch( string $method, SafeUrl $target, #[SensitiveParameter] array $options, float $timeout, ?int $maxBytes ): Response
 	{
 		if ( null !== $target->address && ! $this->canPin() ) {
 			throw UnsafeRequestException::pinUnavailable( $target->host );

@@ -15,6 +15,7 @@ namespace ArtisanPackUI\SocialMedia\Networks\Mastodon;
 
 use ArtisanPackUI\SocialMedia\Networks\Contracts\AuthPayload;
 use Carbon\CarbonImmutable;
+use SensitiveParameter;
 
 /**
  * A Mastodon account's stored credentials.
@@ -57,12 +58,36 @@ final readonly class MastodonAuthPayload implements AuthPayload
 		public string $instanceUrl,
 		public string $accountId,
 		public string $clientId,
-		public string $clientSecret,
-		public string $accessToken,
+		#[SensitiveParameter] public string $clientSecret,
+		#[SensitiveParameter] public string $accessToken,
 		public string $tokenType = 'Bearer',
 		public string $scope = '',
 		public ?int $createdAt = null,
 	) {
+	}
+
+	/**
+	 * Gets the payload's fields for var_dump(), print_r() and debug dumps.
+	 *
+	 * Secret values are replaced with `[redacted]`, so a dump in a log, a
+	 * debug bar or Telescope never shows them.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return array<string, mixed> The fields, with secrets redacted.
+	 */
+	public function __debugInfo(): array
+	{
+		return [
+			'instanceUrl'  => $this->instanceUrl,
+			'accountId'    => $this->accountId,
+			'clientId'     => $this->clientId,
+			'clientSecret' => self::redacted( $this->clientSecret ),
+			'accessToken'  => self::redacted( $this->accessToken ),
+			'tokenType'    => $this->tokenType,
+			'scope'        => $this->scope,
+			'createdAt'    => $this->createdAt,
+		];
 	}
 
 	/**
@@ -175,5 +200,19 @@ final readonly class MastodonAuthPayload implements AuthPayload
 			'scope'         => $this->scope,
 			'created_at'    => $this->createdAt,
 		];
+	}
+
+	/**
+	 * Redacts a secret for a debug dump.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string|null  $value  The secret.
+	 *
+	 * @return string|null `[redacted]`, or the value itself when it's empty or null.
+	 */
+	private static function redacted( ?string $value ): ?string
+	{
+		return null === $value || '' === $value ? $value : '[redacted]';
 	}
 }

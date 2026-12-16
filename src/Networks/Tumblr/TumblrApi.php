@@ -27,6 +27,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Str;
+use SensitiveParameter;
 
 /**
  * Sends requests to the Tumblr API and classifies their failures.
@@ -158,7 +159,7 @@ class TumblrApi
 	 *
 	 * @return Response The 2xx response.
 	 */
-	public function send( string $method, string $path, string $operation, array $options = [], ?string $token = null, bool $posting = false ): Response
+	public function send( string $method, string $path, string $operation, #[SensitiveParameter] array $options = [], #[SensitiveParameter] ?string $token = null, bool $posting = false ): Response
 	{
 		$headers = [ 'Accept' => 'application/json', 'User-Agent' => self::USER_AGENT ];
 

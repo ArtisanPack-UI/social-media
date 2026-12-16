@@ -13,6 +13,8 @@ declare( strict_types=1 );
 
 namespace ArtisanPackUI\SocialMedia\Networks\Tumblr;
 
+use SensitiveParameter;
+
 /**
  * A Tumblr app's OAuth consumer key and secret.
  *
@@ -38,7 +40,39 @@ final readonly class TumblrAppCredentials
 	 */
 	public function __construct(
 		public string $clientId,
-		public string $clientSecret,
+		#[SensitiveParameter] public string $clientSecret,
 	) {
+	}
+
+	/**
+	 * Gets the credentials' fields for var_dump(), print_r() and debug dumps.
+	 *
+	 * Secret values are replaced with `[redacted]`, so a dump in a log, a
+	 * debug bar or Telescope never shows them.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return array<string, mixed> The fields, with secrets redacted.
+	 */
+	public function __debugInfo(): array
+	{
+		return [
+			'clientId'     => $this->clientId,
+			'clientSecret' => self::redacted( $this->clientSecret ),
+		];
+	}
+
+	/**
+	 * Redacts a secret for a debug dump.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string|null  $value  The secret.
+	 *
+	 * @return string|null `[redacted]`, or the value itself when it's empty or null.
+	 */
+	private static function redacted( ?string $value ): ?string
+	{
+		return null === $value || '' === $value ? $value : '[redacted]';
 	}
 }

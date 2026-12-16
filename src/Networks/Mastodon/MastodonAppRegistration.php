@@ -14,6 +14,7 @@ declare( strict_types=1 );
 namespace ArtisanPackUI\SocialMedia\Networks\Mastodon;
 
 use InvalidArgumentException;
+use SensitiveParameter;
 
 /**
  * An app registered on one Mastodon instance.
@@ -46,13 +47,34 @@ final readonly class MastodonAppRegistration
 	public function __construct(
 		public string $instanceUrl,
 		public string $clientId,
-		public string $clientSecret,
+		#[SensitiveParameter] public string $clientSecret,
 		public array $redirectUris,
 		public array $scopes = MastodonAuth::DEFAULT_SCOPES,
 	) {
 		if ( 1 !== preg_match( '#^https?://[^/?\#\s@]+$#i', $instanceUrl ) ) {
 			throw new InvalidArgumentException( 'A Mastodon app registration\'s instance URL must be an http or https origin, such as https://mastodon.social.' );
 		}
+	}
+
+	/**
+	 * Gets the registration's fields for var_dump(), print_r() and debug dumps.
+	 *
+	 * Secret values are replaced with `[redacted]`, so a dump in a log, a
+	 * debug bar or Telescope never shows them.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return array<string, mixed> The fields, with secrets redacted.
+	 */
+	public function __debugInfo(): array
+	{
+		return [
+			'instanceUrl'  => $this->instanceUrl,
+			'clientId'     => $this->clientId,
+			'clientSecret' => self::redacted( $this->clientSecret ),
+			'redirectUris' => $this->redirectUris,
+			'scopes'       => $this->scopes,
+		];
 	}
 
 	/**
@@ -113,5 +135,19 @@ final readonly class MastodonAppRegistration
 	private static function strings( mixed $value ): array
 	{
 		return is_array( $value ) ? array_values( array_filter( $value, 'is_string' ) ) : [];
+	}
+
+	/**
+	 * Redacts a secret for a debug dump.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string|null  $value  The secret.
+	 *
+	 * @return string|null `[redacted]`, or the value itself when it's empty or null.
+	 */
+	private static function redacted( ?string $value ): ?string
+	{
+		return null === $value || '' === $value ? $value : '[redacted]';
 	}
 }
