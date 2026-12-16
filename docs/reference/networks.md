@@ -163,7 +163,7 @@ Publishes to, reads from and deletes on one Mastodon account. Implements `Networ
 
 | Method | Returns | Description |
 |---|---|---|
-| `publish( PublishRequest $request )` | `PublishedPost` | Posts a segment as a top-level status, with its `Idempotency-Key`. |
+| `publish( PublishRequest $request )` | `PublishedPost` | Posts a segment as a top-level status, with its `Idempotency-Key`. The reference's url is the status `url`, or its `uri` when `url` isn't an http(s) URL, and null when neither is. |
 | `publishReply( PublishRequest $request, ReplyContext $replyTo )` | `PublishedPost` | Posts a segment as a reply, with `in_reply_to_id`. |
 | `delete( PostReference $post )` | `void` | Deletes a status. One that's already gone counts as deleted. |
 | `fetchAccountMetrics()` | `AccountMetrics` | Followers, following and status count. |

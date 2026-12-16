@@ -313,8 +313,10 @@ class MastodonClient implements NetworkClient, SupportsThreads
 			);
 		}
 
+		$url = SocialAccount::webUrl( $this->stringField( $status, 'url' ) ) ?? SocialAccount::webUrl( $this->stringField( $status, 'uri' ) );
+
 		return new PublishedPost(
-			reference: new PostReference( $id, $this->stringField( $status, 'url' ) ?? $this->stringField( $status, 'uri' ) ),
+			reference: new PostReference( $id, $url ),
 			publishedAt: $this->timestamp( $status['created_at'] ?? null ),
 		);
 	}

@@ -131,6 +131,23 @@ describe( 'publishing', function (): void {
 			&& [ 'status' => 'Hello fediverse' ] === $request->data() );
 	} );
 
+	it( 'drops a non-http status url and falls back to an http uri', function (): void {
+		Http::fake( [ 'mastodon.example/api/v1/statuses' => Http::response( [ 'id' => '1', 'url' => 'javascript:alert(1)', 'uri' => 'https://mastodon.example/users/a/statuses/1' ] ) ] );
+
+		$published = ( $this->client )()->publish( new PublishRequest( 'key-1', 'Hi' ) );
+
+		expect( $published->reference->url )->toBe( 'https://mastodon.example/users/a/statuses/1' );
+	} );
+
+	it( 'leaves the post url empty when neither the status url nor uri is http', function (): void {
+		Http::fake( [ 'mastodon.example/api/v1/statuses' => Http::response( [ 'id' => '1', 'url' => 'javascript:alert(1)', 'uri' => 'tag:mastodon.example,2026:objectId=1' ] ) ] );
+
+		$published = ( $this->client )()->publish( new PublishRequest( 'key-1', 'Hi' ) );
+
+		expect( $published->reference->id )->toBe( '1' )
+			->and( $published->reference->url )->toBeNull();
+	} );
+
 	it( 'replies to the parent status in a thread', function (): void {
 		Http::fake( [ 'mastodon.example/api/v1/statuses' => Http::response( mastodonStatus( '113' ) ) ] );
 
