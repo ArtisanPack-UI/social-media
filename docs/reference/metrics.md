@@ -143,7 +143,7 @@ A count the network doesn't report, or that hasn't synced yet, is `null`, never 
 | Property | Type | Description |
 |---|---|---|
 | `$date` | `CarbonImmutable` | The UTC day, at midnight. |
-| `$followers` | `int` | The followers at that day's latest sync. |
+| `$followers` | `int` | The followers at that day's latest sync that reported them. |
 
 ## `TopPost`
 

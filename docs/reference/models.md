@@ -189,7 +189,7 @@ Each segment gets a UUIDv7 `idempotency_key` when it's created. Changing the key
 | Member | Type | Description |
 |---|---|---|
 | `UNIQUE_BY` | `const list<string>` | The upsert key: `[ 'social_account_id', 'date' ]`. |
-| `static record( SocialAccount $account, AccountMetrics $metrics, CarbonInterface $capturedAt )` | `static` | Stores the counts as the snapshot for the UTC day of `$capturedAt`, replacing that day's row if there is one. |
+| `static record( SocialAccount $account, AccountMetrics $metrics, CarbonInterface $capturedAt )` | `static` | Stores the counts as the snapshot for the UTC day of `$capturedAt`, replacing that day's counts if there is a row. A count the network doesn't report keeps the value already stored for that day. |
 | `account()` | `BelongsTo<SocialAccount>` | The account. |
 
 ## SocialTargetMetric
