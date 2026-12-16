@@ -420,3 +420,13 @@ it( 'fails a publishing post with no targets, so the reaper can settle it', func
 	expect( app( Reaper::class )->reap() )->toMatchArray( [ 'rolled_up' => 1 ] )
 		->and( $stuck->fresh()->status )->toBe( PostStatus::Failed );
 } );
+
+it( 're-reads the row when the in-memory status refuses an action the stored status allows', function (): void {
+	$post = postWithTarget();
+	$post->setRawAttributes( [ 'status' => PostStatus::Publishing->value ] + $post->getAttributes() );
+
+	app( SocialPublisher::class )->cancel( $post );
+
+	expect( $post->status )->toBe( PostStatus::Canceled )
+		->and( $post->fresh()->status )->toBe( PostStatus::Canceled );
+} );

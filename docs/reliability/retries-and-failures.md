@@ -114,7 +114,7 @@ See [Events](../reference/events.md) for every event.
 
 ## Retrying a failed target
 
-`retryTarget()` puts a `failed` or `skipped` target of a `partial` or `failed` post back in the queue:
+`retryTarget()` puts a `failed` or `skipped` target of a `partial` or `failed` post back in the queue. Retrying several targets of the same post works too: after the first retry the post is `publishing`, and later retries leave it there.
 
 ```php
 use ArtisanPackUI\SocialMedia\Facades\SocialMedia;
@@ -129,11 +129,11 @@ In one transaction it:
 
 - moves the target to `pending`, resets `attempts` to 0 and clears `error` and `error_kind`
 - moves its `failed` and `publishing` segments to `pending`, keeping the `published` ones, so a thread resumes where it stopped and replies to the last segment that went out
-- moves the post back to `publishing`
+- moves the post back to `publishing`, or leaves it there when another target is already being retried
 - queues `PublishToTarget`
 
 Resetting a `publishing` segment overrides the idempotency check on purpose: the author was told "This may have posted" and chose to retry. Within the network's idempotency window, the network still deduplicates. Each segment keeps its idempotency key, so editing its text before a retry doesn't make it a new post on networks that deduplicate. If the earlier attempt did post, the network returns that original post, not the edited one.
 
 A `skipped` target is validated again when it's claimed, and is skipped again unless its content or account was fixed first.
 
-`retryTarget()` throws `IllegalTransitionException` when the target isn't `failed` or `skipped`, or its post isn't `partial` or `failed`.
+`retryTarget()` throws `IllegalTransitionException` when the target isn't `failed` or `skipped`, or its post isn't `partial`, `failed` or `publishing`.

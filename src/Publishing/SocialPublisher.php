@@ -287,6 +287,10 @@ class SocialPublisher
 	/**
 	 * Retries a `failed` or `skipped` target of a `partial` or `failed` post, and queues it.
 	 *
+	 * The post may also be `publishing` already, because another of its
+	 * targets is being retried: it stays `publishing`, and rolls up once no
+	 * target is `pending` or `publishing`.
+	 *
 	 * The target's attempts and error are reset. Its `failed` and `publishing`
 	 * segments go back to `pending` and its `published` segments are kept, so
 	 * a thread resumes where it stopped. Resetting a `publishing` segment
@@ -320,9 +324,9 @@ class SocialPublisher
 			} );
 
 			$this->transition( $post, 'retryTarget', function ( PostStatus $status ) use ( $post ): array {
-				$this->allow( $post, $status, 'retryTarget', [ PostStatus::Partial, PostStatus::Failed ] );
+				$this->allow( $post, $status, 'retryTarget', [ PostStatus::Partial, PostStatus::Failed, PostStatus::Publishing ] );
 
-				return [ 'status' => PostStatus::Publishing ];
+				return PostStatus::Publishing === $status ? [] : [ 'status' => PostStatus::Publishing ];
 			} );
 
 			$target->segments()
@@ -1061,7 +1065,9 @@ class SocialPublisher
 	 *
 	 * The plan callback receives the current status and returns the attribute
 	 * changes, or throws IllegalTransitionException when the action isn't
-	 * allowed from that status.
+	 * allowed from that status. A refusal from the model's in-memory status
+	 * is checked against the row first: when the stored status differs, the
+	 * plan runs again with it, so a stale copy never refuses a legal action.
 	 *
 	 * @since 1.0.0
 	 *
@@ -1077,8 +1083,19 @@ class SocialPublisher
 	{
 		for ( $try = 1; ; $try++ ) {
 			/** @var BackedEnum $status */
-			$status  = $model->getAttribute( 'status' );
-			$changes = $plan( $status );
+			$status = $model->getAttribute( 'status' );
+
+			try {
+				$changes = $plan( $status );
+			} catch ( IllegalTransitionException $exception ) {
+				$this->reloadColumns( $model, [ 'status' ] );
+
+				if ( $model->getAttribute( 'status' ) === $status || $try >= static::MAX_COMPARE_AND_SET_TRIES ) {
+					throw $exception;
+				}
+
+				continue;
+			}
 
 			if ( $this->compareAndSet( $model, [ $status ], $changes ) ) {
 				return $status;

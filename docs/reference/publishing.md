@@ -12,7 +12,7 @@ The classes that move posts through their statuses, report on the scheduler and 
 
 `ArtisanPackUI\SocialMedia\Publishing\SocialPublisher`
 
-The only writer of post, target and segment statuses. Every transition is a compare-and-set on the row, an illegal one throws `IllegalTransitionException`, and the matching event fires after the transaction commits. It's a container singleton; get it with `SocialMedia::publisher()`.
+The only writer of post, target and segment statuses. Every transition is a compare-and-set on the row, an illegal one throws `IllegalTransitionException` (checked against the stored status, so a stale in-memory model never refuses an action the row allows), and the matching event fires after the transaction commits. It's a container singleton; get it with `SocialMedia::publisher()`.
 
 The first group of methods is for hosts. The second is used by the package's jobs and reaper, and by [network authors' tests](../advanced/testing-your-app.md); hosts shouldn't need them.
 
@@ -29,7 +29,7 @@ The first group of methods is for hosts. The second is used by the package's job
 | `hold( SocialPost $post )` | `SocialPost` | Moves a `draft` to `held`: it waits for `release()`, has no due time and never becomes `missed`. Fires `PostHeld`. |
 | `release( SocialPost $post )` | `SocialPost` | Makes a `held` post with at least one target due now and queues it, even while the publishing gate is closed. Fires `PostReleased`. |
 | `cancel( SocialPost $post )` | `SocialPost` | Cancels a `draft`, `scheduled`, `held` or `missed` post. Its targets stay `pending`. Fires `PostCanceled`. |
-| `retryTarget( SocialPostTarget $target )` | `SocialPostTarget` | Requeues a `failed` or `skipped` target of a `partial` or `failed` post. See [Retrying a failed target](../reliability/retries-and-failures.md#retrying-a-failed-target). |
+| `retryTarget( SocialPostTarget $target )` | `SocialPostTarget` | Requeues a `failed` or `skipped` target of a `partial` or `failed` post, or of a `publishing` post while another of its targets is being retried. See [Retrying a failed target](../reliability/retries-and-failures.md#retrying-a-failed-target). |
 | `duplicate( SocialPost $post )` | `SocialPost` | Copies a post in any status as a new `draft`, with its targets and segments loaded. Fires `PostCreated`. |
 
 `publishNow()`, `schedule()`, `hold()` and `release()` throw `IllegalTransitionException` when the post has no targets. `schedule()` and `reschedule()` throw `InvalidArgumentException` when a due time isn't in the future. Times are converted to UTC.
@@ -78,11 +78,11 @@ SocialMedia::publisher()->schedule( $post, CarbonImmutable::parse( '2027-01-15 0
 
 #### `retryTarget()`
 
-Puts a failed or skipped target back in the queue. In one transaction, the target becomes `pending` with its attempts and error cleared, its `failed` and `publishing` segments become `pending` (`published` ones are kept), the post becomes `publishing`, and `PublishToTarget` is queued.
+Puts a failed or skipped target back in the queue. In one transaction, the target becomes `pending` with its attempts and error cleared, its `failed` and `publishing` segments become `pending` (`published` ones are kept), the post becomes `publishing`, and `PublishToTarget` is queued. A post that is already `publishing`, because another of its targets is being retried, stays `publishing`, so a "Retry all" loop works.
 
 | Parameter | Type | Description |
 |---|---|---|
-| `$target` | `SocialPostTarget` | A `failed` or `skipped` target whose post is `partial` or `failed`. |
+| `$target` | `SocialPostTarget` | A `failed` or `skipped` target whose post is `partial`, `failed` or `publishing`. |
 
 **Returns:** `SocialPostTarget`, now `pending`.
 

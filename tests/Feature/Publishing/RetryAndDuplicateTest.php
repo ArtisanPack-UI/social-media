@@ -83,7 +83,7 @@ it( 'retries a skipped target of a failed post', function (): void {
 dataset( 'retry matrix', function (): Generator {
 	foreach ( PostStatus::cases() as $post ) {
 		foreach ( TargetStatus::cases() as $target ) {
-			$allowed = in_array( $post, [ PostStatus::Partial, PostStatus::Failed ], true )
+			$allowed = in_array( $post, [ PostStatus::Partial, PostStatus::Failed, PostStatus::Publishing ], true )
 				&& in_array( $target, [ TargetStatus::Failed, TargetStatus::Skipped ], true );
 
 			yield "post {$post->value}, target {$target->value}" => [ $post, $target, $allowed ];
@@ -156,4 +156,28 @@ it( 'duplicates a post with no targets', function (): void {
 	$copy = app( SocialPublisher::class )->duplicate( SocialPost::factory()->create() );
 
 	expect( $copy->targets )->toHaveCount( 0 );
+} );
+
+it( 'retries a second target of a post whose first target is already being retried', function (): void {
+	$first  = failedThreadTarget( PostStatus::Failed );
+	$second = whileEditable( $first->post, fn (): SocialPostTarget => $first->post->addTarget( SocialAccount::factory()->create(), 'Second' ) );
+	forceStatus( $second, TargetStatus::Failed, [ 'attempts' => 3, 'error' => 'Refused.', 'error_kind' => TargetErrorKind::Rejected ] );
+
+	app( SocialPublisher::class )->retryTarget( $first );
+	app( SocialPublisher::class )->retryTarget( $second );
+
+	expect( $first->fresh()->status )->toBe( TargetStatus::Pending )
+		->and( $second->fresh()->status )->toBe( TargetStatus::Pending )
+		->and( $first->post->fresh()->status )->toBe( PostStatus::Publishing );
+	Bus::assertDispatchedTimes( PublishToTarget::class, 2 );
+} );
+
+it( 'retries a target whose cached post relation is stale', function (): void {
+	$target = failedThreadTarget( PostStatus::Failed );
+	$target->post->setRawAttributes( [ 'status' => PostStatus::Draft->value ] + $target->post->getAttributes() );
+
+	app( SocialPublisher::class )->retryTarget( $target );
+
+	expect( $target->fresh()->status )->toBe( TargetStatus::Pending )
+		->and( $target->post->fresh()->status )->toBe( PostStatus::Publishing );
 } );

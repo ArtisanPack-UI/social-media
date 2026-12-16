@@ -213,11 +213,11 @@ Roll-up is a compare-and-set from `publishing`, so two targets finishing at the 
 
 ## Retrying a target
 
-`retryTarget( $target )` is allowed when the target is `failed` or `skipped` and the post is `partial` or `failed`. In one transaction:
+`retryTarget( $target )` is allowed when the target is `failed` or `skipped` and the post is `partial` or `failed`, or already `publishing` because another of its targets is being retried. In one transaction:
 
 - target → `pending`, with `attempts` set to 0 and `error` and `error_kind` cleared
 - its segments in `failed` or `publishing` → `pending`. `published` segments are kept, so a thread resumes where it stopped.
-- post → `publishing`
+- post → `publishing` (a post already `publishing` stays there; the roll-up waits until no target is `pending` or `publishing`)
 - dispatch `PublishToTarget`
 
 Resetting a `publishing` segment to `pending` deliberately overrides the re-send rule. A user retrying an ambiguous failure has been told "this may have posted, check first," and the retry is their decision. Within a network's idempotency window, the network still deduplicates.
