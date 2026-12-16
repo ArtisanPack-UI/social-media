@@ -39,6 +39,8 @@ use ArtisanPackUI\SocialMedia\Networks\Support\GraphemeCounter;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 class BlueskyRichText
 {

@@ -235,6 +235,49 @@ describe( 'publishing', function (): void {
 		expect( ( $this->failure )( fn () => ( $this->client )()->publish( new PublishRequest( $this->key, 'Hello' ) ) ) )->toBeInstanceOf( AmbiguousException::class );
 	} );
 
+	it( 'retries a write whose connection was never made', function ( Closure $fake ): void {
+		Http::fake( [
+			'pds.example/xrpc/com.atproto.repo.getRecord*'   => Http::response( [ 'error' => 'RecordNotFound' ], 400 ),
+			'pds.example/xrpc/com.atproto.repo.createRecord' => $fake,
+		] );
+
+		$exception = ( $this->failure )( fn () => ( $this->client )()->publish( new PublishRequest( $this->key, 'Hello' ) ) );
+
+		expect( $exception )->toBeInstanceOf( RejectedException::class )
+			->and( $exception )->not->toBeInstanceOf( AmbiguousException::class )
+			->and( $exception->retryable )->toBeTrue();
+	} )->with( [
+		'connect refused' => fn () => Http::failedConnection( 'cURL error 7: Failed to connect to pds.example port 443' ),
+		'connect timeout' => fn () => Http::failedConnection( 'cURL error 28: Connection timed out after 5001 milliseconds' ),
+	] );
+
+	it( 'reports a write whose connection was lost after sending as ambiguous', function (): void {
+		Http::fake( [
+			'pds.example/xrpc/com.atproto.repo.getRecord*'   => Http::response( [ 'error' => 'RecordNotFound' ], 400 ),
+			'pds.example/xrpc/com.atproto.repo.createRecord' => Http::failedConnection( 'cURL error 28: Operation timed out after 20000 milliseconds with 0 bytes received' ),
+		] );
+
+		expect( ( $this->failure )( fn () => ( $this->client )()->publish( new PublishRequest( $this->key, 'Hello' ) ) ) )->toBeInstanceOf( AmbiguousException::class );
+	} );
+
+	it( 'retries a write whose raw Guzzle connect failure shows it never left', function (): void {
+		$http = Mockery::mock( SafeHttp::class );
+		$http->shouldReceive( 'send' )->andReturnUsing( function ( string $method, string $url ): Illuminate\Http\Client\Response {
+			if ( str_contains( $url, 'getRecord' ) ) {
+				return new Illuminate\Http\Client\Response( new GuzzleHttp\Psr7\Response( 400, [], '{"error":"RecordNotFound"}' ) );
+			}
+
+			throw new GuzzleHttp\Exception\ConnectException( 'cURL error 7: Failed to connect', new GuzzleHttp\Psr7\Request( $method, $url ), null, [ 'errno' => 7 ] );
+		} );
+
+		$this->app->instance( SafeHttp::class, $http );
+
+		$exception = ( $this->failure )( fn () => ( $this->client )()->publish( new PublishRequest( $this->key, 'Hello' ) ) );
+
+		expect( $exception )->toBeInstanceOf( RejectedException::class )
+			->and( $exception->retryable )->toBeTrue();
+	} );
+
 	it( 'sends nothing when the record key check fails', function (): void {
 		Http::fake( [ 'pds.example/xrpc/com.atproto.repo.getRecord*' => Http::response( [ 'error' => 'InternalServerError' ], 503 ) ] );
 

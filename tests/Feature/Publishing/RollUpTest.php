@@ -32,7 +32,7 @@ beforeEach( function (): void {
  */
 function postWithTargets( array $targets ): SocialPost
 {
-	$post = forceStatus( SocialPost::factory()->create(), PostStatus::Publishing );
+	$post = SocialPost::factory()->create();
 
 	foreach ( $targets as $spec ) {
 		[ $status, $published ] = $spec + [ 1 => 0 ];
@@ -43,7 +43,7 @@ function postWithTargets( array $targets ): SocialPost
 		$target->segments->take( $count )->each( fn ( $segment ) => forceStatus( $segment, SegmentStatus::Published ) );
 	}
 
-	return $post;
+	return forceStatus( $post, PostStatus::Publishing );
 }
 
 it( 'rolls up to published when every target published', function (): void {

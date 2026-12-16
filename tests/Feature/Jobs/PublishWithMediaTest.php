@@ -83,7 +83,7 @@ it( 'sends each segment\'s images, prepared for the network, and deletes the tem
 	];
 
 	$target = publishingTarget();
-	$target->setSegments( [ [ 'body' => 'Look', 'media' => [ imageItem( 'wide' ), imageItem( 'kept', 'My own alt text' ) ] ] ] );
+	whileEditable( $target, fn () => $target->setSegments( [ [ 'body' => 'Look', 'media' => [ imageItem( 'wide' ), imageItem( 'kept', 'My own alt text' ) ] ] ] ) );
 
 	expect( runMediaTarget( $target )->status )->toBe( TargetStatus::Published );
 
@@ -108,7 +108,7 @@ it( 'sends each segment\'s images, prepared for the network, and deletes the tem
 
 it( 'skips a target whose image no longer exists', function (): void {
 	$target = publishingTarget();
-	$target->setSegments( [ 'First', [ 'body' => 'Look', 'media' => [ imageItem( 'gone' ) ] ] ] );
+	whileEditable( $target, fn () => $target->setSegments( [ 'First', [ 'body' => 'Look', 'media' => [ imageItem( 'gone' ) ] ] ] ) );
 
 	expect( runMediaTarget( $target ) )
 		->status->toBe( TargetStatus::Skipped )
@@ -125,7 +125,7 @@ it( 'skips a target whose image can\'t be brought under the limits, and deletes 
 	$this->resolved = [ 'wide' => fn (): ResolvedMedia => resolvedFixture( $wide, temporary: true ) ];
 
 	$target = publishingTarget();
-	$target->setSegments( [ [ 'body' => 'Look', 'media' => [ imageItem( 'wide' ) ] ] ] );
+	whileEditable( $target, fn () => $target->setSegments( [ [ 'body' => 'Look', 'media' => [ imageItem( 'wide' ) ] ] ] ) );
 
 	expect( runMediaTarget( $target ) )
 		->status->toBe( TargetStatus::Skipped )
@@ -141,7 +141,7 @@ it( 'deletes the temporary files when the send fails', function (): void {
 	$this->fake->failSegment( 0, FakeFailure::rejected( 'Not allowed.' ) );
 
 	$target = publishingTarget();
-	$target->setSegments( [ [ 'body' => 'Look', 'media' => [ imageItem( 'wide' ) ] ] ] );
+	whileEditable( $target, fn () => $target->setSegments( [ [ 'body' => 'Look', 'media' => [ imageItem( 'wide' ) ] ] ] ) );
 
 	$before = glob( sys_get_temp_dir() . '/social-media-*' ) ?: [];
 
@@ -158,7 +158,7 @@ it( 'deletes the files prepared so far when the resolver throws', function (): v
 	];
 
 	$target = publishingTarget();
-	$target->setSegments( [ [ 'body' => 'Look', 'media' => [ imageItem( '1' ), imageItem( '2' ) ] ] ] );
+	whileEditable( $target, fn () => $target->setSegments( [ [ 'body' => 'Look', 'media' => [ imageItem( '1' ), imageItem( '2' ) ] ] ] ) );
 
 	expect( fn () => runMediaTarget( $target ) )->toThrow( RuntimeException::class, 'The media disk is down.' )
 		->and( file_exists( $first ) )->toBeFalse()
@@ -175,10 +175,10 @@ it( 'resolves only the images of segments still to send when a thread is retried
 	$this->fake->failSegment( 1, FakeFailure::rejected( 'Try again.', retryable: true ) );
 
 	$target = publishingTarget();
-	$target->setSegments( [
+	whileEditable( $target, fn () => $target->setSegments( [
 		[ 'body' => 'One', 'media' => [ imageItem( '1' ) ] ],
 		[ 'body' => 'Two', 'media' => [ imageItem( '2' ) ] ],
-	] );
+	] ) );
 
 	$target = runMediaTarget( $target );
 
@@ -197,7 +197,7 @@ it( 'sends a link-card thumbnail prepared to the thumbnail ceiling', function ()
 	expect( filesize( $large ) )->toBeGreaterThan( ImagePreparer::THUMBNAIL_MAX_BYTES );
 
 	$target = publishingTarget();
-	$target->forceFill( [ 'link' => 'https://example.com/post', 'link_preview' => [ 'title' => 'A post', 'image_media_id' => 'thumb' ] ] )->save();
+	whileEditable( $target, fn () => $target->forceFill( [ 'link' => 'https://example.com/post', 'link_preview' => [ 'title' => 'A post', 'image_media_id' => 'thumb' ] ] )->save() );
 
 	expect( runMediaTarget( $target )->status )->toBe( TargetStatus::Published );
 
@@ -214,7 +214,7 @@ it( 'sends a link-card thumbnail prepared to the thumbnail ceiling', function ()
 
 it( 'sends the card without a thumbnail when its image can\'t be used', function (): void {
 	$target = publishingTarget();
-	$target->forceFill( [ 'link' => 'https://example.com/post', 'link_preview' => [ 'image_media_id' => 'gone' ] ] )->save();
+	whileEditable( $target, fn () => $target->forceFill( [ 'link' => 'https://example.com/post', 'link_preview' => [ 'image_media_id' => 'gone' ] ] )->save() );
 
 	expect( runMediaTarget( $target )->status )->toBe( TargetStatus::Published )
 		->and( $this->fake->posts()[0]->request->link )
@@ -227,15 +227,15 @@ it( 'prepares no thumbnail when the card would be dropped for the post\'s images
 	$this->resolved = [ '1' => fn (): ResolvedMedia => resolvedFixture( imageFixture( 10, 10 ) ) ];
 
 	$target = publishingTarget();
-	$target->forceFill( [ 'link' => 'https://example.com/post', 'link_preview' => [ 'image_media_id' => 'thumb' ] ] )->save();
-	$target->setSegments( [ [ 'body' => 'Look', 'media' => [ imageItem( '1' ) ] ] ] );
+	whileEditable( $target, fn () => $target->forceFill( [ 'link' => 'https://example.com/post', 'link_preview' => [ 'image_media_id' => 'thumb' ] ] )->save() );
+	whileEditable( $target, fn () => $target->setSegments( [ [ 'body' => 'Look', 'media' => [ imageItem( '1' ) ] ] ] ) );
 
 	runMediaTarget( $target );
 
 	$this->fake->withCapabilities( null );
 
 	$plain = publishingTarget();
-	$plain->forceFill( [ 'link' => 'https://example.com/other', 'link_preview' => [ 'image_media_id' => 'thumb' ] ] )->save();
+	whileEditable( $plain, fn () => $plain->forceFill( [ 'link' => 'https://example.com/other', 'link_preview' => [ 'image_media_id' => 'thumb' ] ] )->save() );
 
 	runMediaTarget( $plain );
 

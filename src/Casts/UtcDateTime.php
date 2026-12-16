@@ -33,6 +33,8 @@ use InvalidArgumentException;
  * @since      1.0.0
  *
  * @implements CastsAttributes<CarbonImmutable, DateTimeInterface|int|string>
+ *
+ * @internal
  */
 class UtcDateTime implements CastsAttributes
 {

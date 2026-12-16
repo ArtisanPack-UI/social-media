@@ -3,6 +3,7 @@
 declare( strict_types=1 );
 
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyTextCounter;
+use ArtisanPackUI\SocialMedia\Networks\Capabilities\Counters\TextCounter;
 use ArtisanPackUI\SocialMedia\Networks\Capabilities\Counters\TextCounters;
 use ArtisanPackUI\SocialMedia\Networks\Capabilities\Counters\UnitCounter;
 use ArtisanPackUI\SocialMedia\Networks\Capabilities\TextLimits;
@@ -26,6 +27,20 @@ it( 'falls back to a plain count in the unit for an unknown counter', function (
 		->and( $counter->sentText( 'Hello', $limits ) )->toBe( 'Hello' )
 		->and( $counter->blocks( "a\nb" ) )->toBe( [ "a\nb" ] );
 } );
+
+it( 'resolves a custom counter by its class name', function (): void {
+	$counter = TextCounters::for( ShoutingTextCounter::class );
+	$limits  = new TextLimits( counter: ShoutingTextCounter::class, unit: TextUnit::CodePoints, maxLength: 10 );
+
+	expect( $counter )->toBeInstanceOf( ShoutingTextCounter::class )
+		->and( $counter )->toBe( TextCounters::for( ShoutingTextCounter::class ) )
+		->and( $counter->sentText( 'hello', $limits ) )->toBe( 'HELLO' )
+		->and( $counter->measure( 'hello', $limits ) )->toBe( 10 );
+} );
+
+it( 'ignores a class name that is not a concrete text counter', function ( string $class ): void {
+	expect( TextCounters::for( $class ) )->toBeInstanceOf( UnitCounter::class );
+} )->with( [ stdClass::class, AbstractTextCounter::class ] );
 
 it( 'builds the text Mastodon counts', function ( string $text, string $countable ): void {
 	expect( ( new MastodonTextCounter() )->countableText( $text )['text'] )->toBe( str_replace( 'xxx', 'x', $countable ) );
@@ -119,3 +134,31 @@ it( 'splits Tumblr text into lines', function (): void {
 	expect( TumblrTextCounter::lines( "one\r\ntwo\nthree\rfour" ) )->toBe( [ 'one', 'two', 'three', 'four' ] )
 		->and( TumblrTextCounter::lines( '' ) )->toBe( [ '' ] );
 } );
+
+/**
+ * A counter that upper-cases the text and counts every character twice.
+ */
+final class ShoutingTextCounter implements TextCounter
+{
+	public function sentText( string $text, TextLimits $limits ): string
+	{
+		return strtoupper( $text );
+	}
+
+	public function measure( string $text, TextLimits $limits ): int
+	{
+		return 2 * mb_strlen( $text );
+	}
+
+	public function blocks( string $sentText ): array
+	{
+		return [ $sentText ];
+	}
+}
+
+/**
+ * A counter that can't be built.
+ */
+abstract class AbstractTextCounter implements TextCounter
+{
+}

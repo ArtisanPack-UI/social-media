@@ -18,6 +18,7 @@ use ArtisanPackUI\SocialMedia\Database\Factories\SocialPostTargetFactory;
 use ArtisanPackUI\SocialMedia\Database\Tables;
 use ArtisanPackUI\SocialMedia\Enums\TargetErrorKind;
 use ArtisanPackUI\SocialMedia\Enums\TargetStatus;
+use ArtisanPackUI\SocialMedia\Exceptions\IllegalTransitionException;
 use ArtisanPackUI\SocialMedia\Models\Concerns\UsesUtcTimestamps;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
@@ -173,11 +174,20 @@ class SocialPostTarget extends Model
 	 * Segments that already exist at a position are updated in place, so they
 	 * keep their idempotency keys. Segments past the new count are deleted.
 	 *
+	 * Content can change while the post is `draft`, `scheduled`, `held` or
+	 * `missed`. After a `partial` or `failed` post, only a failed or skipped
+	 * target's unpublished segments can change, ready for a retry: its
+	 * published segments must stay as they are, at the same positions, body
+	 * and media alike (pass a published segment's media back too). The
+	 * target's row and then the post's are locked for the edit, in the order
+	 * the publisher writes them, so a send can't start halfway through it.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @param  list<array{body: string, media?: list<array<string, mixed>>|null}|string>  $segments  Each segment's body, or its body and media.
 	 *
-	 * @throws InvalidArgumentException When the list is empty or an item has no body.
+	 * @throws InvalidArgumentException   When the list is empty or an item has no body.
+	 * @throws IllegalTransitionException When the post's or target's status doesn't allow the change.
 	 *
 	 * @return $this
 	 */
@@ -200,7 +210,19 @@ class SocialPostTarget extends Model
 		}, array_values( $segments ) );
 
 		$this->getConnection()->transaction( function () use ( $items ): void {
+			$target   = static::query()->whereKey( $this->getKey() )->lockForUpdate()->firstOrFail();
+			$post     = EditGuard::lockPost( $this->social_post_id );
 			$existing = $this->segments()->get()->keyBy( 'position' );
+
+			foreach ( $existing as $position => $segment ) {
+				if ( $position >= count( $items ) ) {
+					EditGuard::ensureSegmentEditable( $post, $target, 'edit', $segment->status );
+				}
+			}
+
+			if ( count( $items ) > $existing->count() ) {
+				EditGuard::ensureSegmentEditable( $post, $target, 'edit', null );
+			}
 
 			foreach ( $items as $position => $item ) {
 				$segment = $existing->get( $position ) ?? $this->segments()->make( [ 'position' => $position ] );
@@ -243,9 +265,16 @@ class SocialPostTarget extends Model
 	}
 
 	/**
-	 * Boots the model: gives every new target its segment 0.
+	 * Boots the model: gives every new target its segment 0, and refuses
+	 * removing a target, or changing its post, account or link, once the post
+	 * can't be edited. Adding one is checked by SocialPost::addTarget(), and
+	 * new segments by setSegments(): creating rows directly isn't guarded, so
+	 * the factories can build posts in any status. These hooks read the post
+	 * without a lock; setSegments() and addTarget() lock it.
 	 *
 	 * @since 1.0.0
+	 *
+	 * @throws IllegalTransitionException When the post isn't `draft`, `scheduled`, `held` or `missed`.
 	 *
 	 * @return void
 	 */
@@ -253,6 +282,20 @@ class SocialPostTarget extends Model
 	{
 		static::created( static function ( self $target ): void {
 			$target->segments()->create( [ 'position' => 0, 'body' => '' ] );
+		} );
+
+		static::updating( static function ( self $target ): void {
+			if ( $target->isDirty( [ 'social_post_id', 'social_account_id', 'link', 'link_preview' ] ) ) {
+				EditGuard::ensurePostEditable( SocialPost::query()->findOrFail( $target->getOriginal( 'social_post_id' ) ), 'edit' );
+			}
+
+			if ( $target->isDirty( 'social_post_id' ) ) {
+				EditGuard::ensurePostEditable( SocialPost::query()->findOrFail( $target->social_post_id ), 'addTarget' );
+			}
+		} );
+
+		static::deleting( static function ( self $target ): void {
+			EditGuard::ensurePostEditable( SocialPost::query()->findOrFail( $target->social_post_id ), 'removeTarget' );
 		} );
 	}
 

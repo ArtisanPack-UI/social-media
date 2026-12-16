@@ -28,6 +28,8 @@ use Illuminate\Support\Facades\Date;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 trait UsesUtcTimestamps
 {

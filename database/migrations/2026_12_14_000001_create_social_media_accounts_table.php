@@ -35,7 +35,7 @@ return new class extends Migration {
 			$table->text( 'avatar_url' )->nullable();
 			$table->text( 'profile_url' )->nullable();
 			$table->string( 'instance_url', 255 )->nullable();
-			$table->text( 'auth' );
+			$table->text( 'auth' )->nullable();
 			$table->char( 'credential_key', 64 );
 			$table->string( 'status', 32 );
 			$table->text( 'status_message' )->nullable();

@@ -24,6 +24,7 @@ use ArtisanPackUI\SocialMedia\Publishing\SocialPublisher;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -36,7 +37,9 @@ use Throwable;
  * Each run, in order: stamps "scheduler seen"; runs the reaper; moves
  * `scheduled` posts past their grace window to `missed`; dispatches
  * PublishSocialPost for the due ones while the publishing gate is open; and
- * queues the worker heartbeat. Every time is compared in UTC.
+ * queues the worker heartbeat. Every time is compared in UTC. While the
+ * queue's `retry_after` is shorter than a send can take, it also warns, in
+ * its output every run and in the log at most once an hour.
  *
  * It's safe to run concurrently. Each due post is dispatched once per
  * `stale_minutes` through an atomic cache `add`, and the job's claim is a
@@ -49,6 +52,16 @@ use Throwable;
  */
 class PublishDueCommand extends Command
 {
+
+	/**
+	 * The cache key that limits the `retry_after` log warning to once an hour.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var string
+	 */
+	public const RETRY_AFTER_WARNING_KEY = 'social-media:status:retry-after-warned';
+
 	/**
 	 * The command's signature.
 	 *
@@ -97,6 +110,8 @@ class PublishDueCommand extends Command
 
 		RecordWorkerHeartbeat::dispatch();
 
+		$this->warnAboutRetryAfter( $status );
+
 		$this->components->info( sprintf(
 			'Dispatched %d due, %d missed; reaper requeued %d, failed %d, re-dispatched %d and rolled up %d.',
 			$dispatched,
@@ -108,6 +123,34 @@ class PublishDueCommand extends Command
 		) );
 
 		return self::SUCCESS;
+	}
+
+	/**
+	 * Warns when the queue would hand a long send to a second worker.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  PublishingStatus  $status  The publishing status.
+	 *
+	 * @return void
+	 */
+	protected function warnAboutRetryAfter( PublishingStatus $status ): void
+	{
+		if ( ! $status->retryAfterIsTooShort() ) {
+			return;
+		}
+
+		$message = sprintf(
+			'The queue connection\'s retry_after (%d seconds) is shorter than a social media send can take. Set it to at least %d seconds in config/queue.php, or a long send is handed to a second worker and wastes an attempt.',
+			(int) $status->queueRetryAfter(),
+			$status->minimumRetryAfter(),
+		);
+
+		$this->components->warn( $message );
+
+		if ( PublishingStatus::cache()->add( static::RETRY_AFTER_WARNING_KEY, true, 3600 ) ) {
+			Log::warning( $message );
+		}
 	}
 
 	/**

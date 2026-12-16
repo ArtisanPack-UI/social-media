@@ -80,6 +80,17 @@ it( 'refreshes and writes the new payload to every sibling when nothing changed'
 		->and( $this->account->fresh()->auth->accessToken )->not->toBe( 'old-access' );
 } );
 
+it( 'never puts refreshed credentials back on a disconnected sibling', function (): void {
+	$this->sibling->disconnect( revoke: false );
+
+	app( AccountCredentials::class )->refresh( $this->account, $this->fake->client( $this->account ) );
+
+	expect( $this->fake->calls( FakeSocialNetwork::REFRESH_AUTH ) )->toHaveCount( 1 )
+		->and( $this->account->fresh()->auth->accessToken )->not->toBe( 'old-access' )
+		->and( $this->sibling->fresh()->auth )->toBeNull()
+		->and( $this->sibling->fresh()->status )->toBe( AccountStatus::Disconnected );
+} );
+
 it( 'marks the account and every sibling on the grant for reconnecting when the refresh is refused', function (): void {
 	Event::fake( [ AccountReconnectRequired::class ] );
 

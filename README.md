@@ -2,8 +2,6 @@
 
 A social media publishing engine for Laravel. It connects Mastodon, Bluesky and Tumblr accounts, publishes and schedules posts and threads, and keeps follower and post metrics in local tables.
 
-> **Note:** This package is in development and has no release yet. The design records in [`.planning/decisions/`](.planning/decisions/) describe what 1.0 will ship.
-
 ## Installation
 
 ```bash

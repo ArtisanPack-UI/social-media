@@ -24,6 +24,8 @@ use RuntimeException;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 class ImagickEditableImage implements EditableImage
 {

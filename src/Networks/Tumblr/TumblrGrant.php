@@ -19,7 +19,7 @@ use ArtisanPackUI\SocialMedia\Networks\Data\ConnectedAccount;
  * The result of a Tumblr login: the user and every blog they can post to.
  *
  * All the blogs share one token set and the credential key
- * `tumblr:{primary blog UUID}`. The host lets the user pick which blogs to connect
+ * `tumblr:{client id}:{primary blog UUID}`. The host lets the user pick which blogs to connect
  * and passes each chosen one to SocialAccount::connect().
  *
  * @package    ArtisanPack_UI

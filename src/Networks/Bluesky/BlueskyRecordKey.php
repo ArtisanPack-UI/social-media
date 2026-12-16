@@ -35,6 +35,8 @@ use InvalidArgumentException;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 final class BlueskyRecordKey
 {

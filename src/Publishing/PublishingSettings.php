@@ -63,6 +63,18 @@ class PublishingSettings
 	}
 
 	/**
+	 * The most seconds one PublishToTarget run may take: a minute less than `stale_minutes`, and at least 60.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return int The seconds.
+	 */
+	public function sendTimeoutSeconds(): int
+	{
+		return max( 60, $this->staleMinutes() * 60 - 60 );
+	}
+
+	/**
 	 * Send attempts per target, per round of retries. At least 1.
 	 *
 	 * @since 1.0.0

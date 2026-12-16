@@ -22,6 +22,8 @@ use ArtisanPackUI\SocialMedia\Networks\Data\PreparedMedia;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 class PreparedTargetMedia
 {

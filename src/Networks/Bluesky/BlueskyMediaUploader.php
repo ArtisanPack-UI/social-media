@@ -30,6 +30,8 @@ use GuzzleHttp\Psr7\LazyOpenStream;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 class BlueskyMediaUploader
 {

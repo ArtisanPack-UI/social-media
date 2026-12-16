@@ -36,6 +36,8 @@ use Illuminate\Http\Client\ConnectionException;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 class BlueskyIdentityResolver
 {

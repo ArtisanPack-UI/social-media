@@ -48,6 +48,8 @@ use Illuminate\Support\Str;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 class BlueskyLinkCards
 {

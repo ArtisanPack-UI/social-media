@@ -73,6 +73,9 @@ class SocialPostTargetFactory extends Factory
 	/**
 	 * Gives segment 0 a body once the target is created.
 	 *
+	 * Factory content is written quietly, so a target can be made for a post
+	 * in any status without tripping the editing rule.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @return static The factory.
@@ -82,7 +85,7 @@ class SocialPostTargetFactory extends Factory
 		return $this->afterCreating( function ( SocialPostTarget $target ): void {
 			$target->segments()->where( 'position', 0 )->where( 'body', '' )->first()
 				?->fill( [ 'body' => $this->faker->sentence() ] )
-				->save();
+				->saveQuietly();
 		} );
 	}
 
@@ -98,7 +101,15 @@ class SocialPostTargetFactory extends Factory
 	public function thread( int $segments = 3 ): static
 	{
 		return $this->afterCreating( function ( SocialPostTarget $target ) use ( $segments ): void {
-			$target->setSegments( array_map( fn (): string => $this->faker->sentence(), range( 1, max( 1, $segments ) ) ) );
+			foreach ( range( 0, max( 1, $segments ) - 1 ) as $position ) {
+				$segment = $target->segments()->firstOrNew( [ 'position' => $position ] );
+
+				$segment->forceFill( [ 'body' => $this->faker->sentence() ] );
+
+				$segment->exists ? $segment->saveQuietly() : $segment->save();
+			}
+
+			$target->unsetRelation( 'segments' );
 		} );
 	}
 

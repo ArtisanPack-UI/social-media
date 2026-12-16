@@ -18,6 +18,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Tests\Fixtures\SwitchablePublishingGate;
 
 uses( RefreshDatabase::class );
@@ -219,3 +220,41 @@ it( 'releases a due post\'s marker when its dispatch throws, so the next run tri
 
 	expect( PublishingStatus::cache()->has( $key ) )->toBeFalse();
 } );
+
+it( 'warns about a retry_after shorter than a send, logging at most once an hour', function (): void {
+	config( [
+		'social-media.queue.connection'        => 'short',
+		'queue.connections.short'              => [ 'driver' => 'database', 'table' => 'jobs', 'retry_after' => 90 ],
+	] );
+	Log::spy();
+
+	$this->artisan( 'social-media:publish-due' )
+		->expectsOutputToContain( 'retry_after (90 seconds)' )
+		->assertSuccessful();
+	$this->artisan( 'social-media:publish-due' )
+		->expectsOutputToContain( 'at least 870 seconds' )
+		->assertSuccessful();
+
+	Log::shouldHaveReceived( 'warning' )->once()->with( Mockery::on( fn ( string $message ): bool => str_contains( $message, 'at least 870 seconds' ) ) );
+
+	CarbonImmutable::setTestNow( CarbonImmutable::now( 'UTC' )->addMinutes( 61 ) );
+
+	$this->artisan( 'social-media:publish-due' )->assertSuccessful();
+
+	Log::shouldHaveReceived( 'warning' )->twice();
+} );
+
+it( 'does not warn when retry_after outlasts a send', function (): void {
+	config( [
+		'social-media.queue.connection'        => 'long',
+		'queue.connections.long'               => [ 'driver' => 'database', 'table' => 'jobs', 'retry_after' => 960 ],
+	] );
+	Log::spy();
+
+	$this->artisan( 'social-media:publish-due' )
+		->doesntExpectOutputToContain( 'retry_after' )
+		->assertSuccessful();
+
+	Log::shouldNotHaveReceived( 'warning' );
+} );
+

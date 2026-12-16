@@ -39,6 +39,33 @@ function postWithTarget( ArtisanPackUI\SocialMedia\Enums\PostStatus $status = Ar
 }
 
 /**
+ * Runs a content change on a post that's past editing, as if it were still a draft.
+ *
+ * Test setup only: real posts can't change content outside the statuses
+ * decision record 0003 allows.
+ *
+ * @since 1.0.0
+ *
+ * @param  ArtisanPackUI\SocialMedia\Models\SocialPost|ArtisanPackUI\SocialMedia\Models\SocialPostTarget  $model  The post, or one of its targets.
+ * @param  Closure  $edit   The change.
+ *
+ * @return mixed What the change returns.
+ */
+function whileEditable( ArtisanPackUI\SocialMedia\Models\SocialPost|ArtisanPackUI\SocialMedia\Models\SocialPostTarget $model, Closure $edit ): mixed
+{
+	$post   = $model instanceof ArtisanPackUI\SocialMedia\Models\SocialPost ? $model : $model->post()->firstOrFail();
+	$status = $post->fresh()->status;
+
+	forceStatus( $post, ArtisanPackUI\SocialMedia\Enums\PostStatus::Draft );
+
+	try {
+		return $edit();
+	} finally {
+		forceStatus( $post, $status );
+	}
+}
+
+/**
  * Gets the first target of a new `publishing` post.
  *
  * @since 1.0.0

@@ -17,6 +17,7 @@ use ArtisanPackUI\SocialMedia\Casts\UtcDateTime;
 use ArtisanPackUI\SocialMedia\Database\Factories\SocialPostSegmentFactory;
 use ArtisanPackUI\SocialMedia\Database\Tables;
 use ArtisanPackUI\SocialMedia\Enums\SegmentStatus;
+use ArtisanPackUI\SocialMedia\Exceptions\IllegalTransitionException;
 use ArtisanPackUI\SocialMedia\Models\Concerns\UsesUtcTimestamps;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -125,11 +126,14 @@ class SocialPostSegment extends Model
 
 	/**
 	 * Boots the model: sets the idempotency key and keeps it immutable, appends
-	 * a segment created without a position, and keeps a target's last segment.
+	 * a segment created without a position, keeps a target's last segment, and
+	 * refuses content changes and removals the post's status doesn't allow
+	 * (EditGuard). New segments are checked by SocialPostTarget::setSegments().
 	 *
 	 * @since 1.0.0
 	 *
-	 * @throws LogicException When the key is changed or a target's last segment is deleted.
+	 * @throws LogicException             When the key is changed or a target's last segment is deleted.
+	 * @throws IllegalTransitionException When the post's or target's status doesn't allow the change.
 	 *
 	 * @return void
 	 */
@@ -151,9 +155,15 @@ class SocialPostSegment extends Model
 			if ( $segment->isDirty( 'idempotency_key' ) ) {
 				throw new LogicException( 'A segment\'s idempotency key can\'t be changed.' );
 			}
+
+			if ( $segment->isDirty( [ 'body', 'media', 'position' ] ) ) {
+				$segment->ensureEditable( 'edit', $segment->getOriginal( 'status' ) );
+			}
 		} );
 
 		static::deleting( static function ( self $segment ): void {
+			$segment->ensureEditable( 'edit', $segment->getOriginal( 'status' ) );
+
 			$others = static::query()
 				->where( 'social_post_target_id', $segment->social_post_target_id )
 				->whereKeyNot( $segment->getKey() )
@@ -163,6 +173,25 @@ class SocialPostSegment extends Model
 				throw new LogicException( 'A target\'s last segment can\'t be deleted.' );
 			}
 		} );
+	}
+
+	/**
+	 * Refuses a content change the post's and target's current statuses don't allow.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string              $action  The attempted action, for the exception.
+	 * @param  SegmentStatus|null  $status  The segment's stored status, or null for a new segment.
+	 *
+	 * @throws IllegalTransitionException When the change isn't allowed.
+	 *
+	 * @return void
+	 */
+	protected function ensureEditable( string $action, ?SegmentStatus $status ): void
+	{
+		$target = SocialPostTarget::query()->findOrFail( $this->social_post_target_id );
+
+		EditGuard::ensureSegmentEditable( SocialPost::query()->findOrFail( $target->social_post_id ), $target, $action, $status );
 	}
 
 	/**
