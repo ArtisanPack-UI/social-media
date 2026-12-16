@@ -152,7 +152,7 @@ class TargetSender
 		try {
 			$media = $this->prepareMedia( $target, $driver->capabilities( $account ), $segments );
 		} catch ( MediaPreparationException $exception ) {
-			$this->skip( $target, $exception->getMessage() );
+			$this->skip( $target, $segments->count() > 1 ? $exception->violation->describe() : $exception->getMessage() );
 
 			return;
 		}
@@ -562,7 +562,9 @@ class TargetSender
 		);
 
 		if ( [] !== $violations ) {
-			return implode( ' ', array_unique( array_map( static fn ( Violation $violation ): string => $violation->message, $violations ) ) );
+			$thread = $segments->count() > 1;
+
+			return implode( ' ', array_unique( array_map( static fn ( Violation $violation ): string => $thread ? $violation->describe() : $violation->message, $violations ) ) );
 		}
 
 		if ( $segments->count() > 1 && ! $client instanceof SupportsThreads ) {

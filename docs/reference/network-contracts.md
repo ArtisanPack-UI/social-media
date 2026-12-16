@@ -315,6 +315,7 @@ One way content breaks a network's limits. The code is a stable string to switch
 | `__construct( string $code, string $message, ?int $segment = null, ?int $index = null, ?int $limit = null, ?int $actual = null )` | | Creates a violation with your own message. |
 | `static make( string $code, ?int $segment = null, ?int $index = null, ?int $limit = null, ?int $actual = null ): self` | `self` | Creates a violation with the package's message for its code. |
 | `forSegment( int $segment ): self` | `self` | A copy that belongs to a segment. |
+| `describe(): string` | `string` | The message with the 1-based post it belongs to, such as `Post 3: The text is 320 characters long. The limit is 300.`, for a thread. A violation without a segment returns the bare message. Skip reasons for a thread are built from it. |
 | `isBlocking(): bool` | `bool` | Whether it blocks the target. Only `link_card_dropped` doesn't. |
 | `toArray(): array` | `array` | `code`, `message`, `segment`, `index`, `limit`, `actual`. |
 | `jsonSerialize(): array` | `array` | The same as `toArray()`. |

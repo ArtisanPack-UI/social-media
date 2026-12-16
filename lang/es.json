@@ -35,6 +35,7 @@
     "Media item :item is a type this network doesn't accept.": "El elemento multimedia :item es de un tipo que esta red no acepta.",
     "No free Bluesky record key was found for the post.": "No se encontró ninguna clave de registro de Bluesky libre para la publicación.",
     "No social network driver is registered for [:network].": "No hay ningún controlador de red social registrado para [:network].",
+    "Post :number: :message": "Publicación :number: :message",
     "Publishing is paused, so credentials will not be revoked: :reason": "El proceso de publicación está en pausa, por lo que no se revocarán las credenciales: :reason",
     "Publishing is paused, so no credentials were checked: :reason": "El proceso de publicación está en pausa, por lo que no se comprobó ninguna credencial: :reason",
     "Publishing is paused, so no credentials were revoked: :reason": "El proceso de publicación está en pausa, por lo que no se revocó ninguna credencial: :reason",

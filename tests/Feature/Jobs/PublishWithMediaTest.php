@@ -113,7 +113,20 @@ it( 'skips a target whose image no longer exists', function (): void {
 	expect( runMediaTarget( $target ) )
 		->status->toBe( TargetStatus::Skipped )
 		->error_kind->toBe( TargetErrorKind::Rejected )
-		->error->toBe( 'Image 1 can\'t be found. It may have been deleted.' );
+		->error->toBe( 'Post 2: Image 1 can\'t be found. It may have been deleted.' );
+
+	$this->fake->assertNothingPosted();
+} );
+
+it( 'names each post of a thread in its skip reason, and keeps the same problem in different posts', function (): void {
+	$long   = str_repeat( 'a', 320 );
+	$target = publishingTarget();
+	whileEditable( $target, fn () => $target->setSegments( [ $long, 'Fine', $long ] ) );
+
+	$error = runMediaTarget( $target )->error;
+
+	expect( $target->fresh()->status )->toBe( TargetStatus::Skipped )
+		->and( $error )->toBe( 'Post 1: The text is 320 characters long. The limit is 300. Post 3: The text is 320 characters long. The limit is 300.' );
 
 	$this->fake->assertNothingPosted();
 } );

@@ -35,6 +35,7 @@
     "Media item :item is a type this network doesn't accept.": "メディア :item は、このネットワークが受け付けない種類です。",
     "No free Bluesky record key was found for the post.": "投稿に使用できる空きの Bluesky レコードキーが見つかりませんでした。",
     "No social network driver is registered for [:network].": "[:network] 用のソーシャルネットワークドライバーが登録されていません。",
+    "Post :number: :message": "投稿 :number: :message",
     "Publishing is paused, so credentials will not be revoked: :reason": "公開が一時停止しているため、認証情報は取り消されません: :reason",
     "Publishing is paused, so no credentials were checked: :reason": "公開が一時停止しているため、認証情報は確認されませんでした: :reason",
     "Publishing is paused, so no credentials were revoked: :reason": "公開が一時停止しているため、認証情報は取り消されませんでした: :reason",

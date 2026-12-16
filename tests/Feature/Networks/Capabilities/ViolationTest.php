@@ -58,3 +58,10 @@ it( 'moves a violation to a segment', function (): void {
 		] )
 		->and( json_encode( $moved ) )->toBe( json_encode( $moved->toArray() ) );
 } );
+
+it( 'names the post a violation belongs to', function (): void {
+	expect( Violation::make( Violation::TEXT_TOO_LONG, segment: 2, limit: 300, actual: 320 )->describe() )
+		->toBe( 'Post 3: The text is 320 characters long. The limit is 300.' )
+		->and( Violation::make( Violation::TEXT_TOO_LONG, limit: 300, actual: 320 )->describe() )
+		->toBe( 'The text is 320 characters long. The limit is 300.' );
+} );

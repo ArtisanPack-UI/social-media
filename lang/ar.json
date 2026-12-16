@@ -35,6 +35,7 @@
     "Media item :item is a type this network doesn't accept.": "عنصر الوسائط :item من نوع لا تقبله هذه الشبكة.",
     "No free Bluesky record key was found for the post.": "لم يُعثر على مفتاح سجل Bluesky متاح للمنشور.",
     "No social network driver is registered for [:network].": "لا يوجد مشغّل شبكة اجتماعية مسجّل لـ [:network].",
+    "Post :number: :message": "المنشور :number: :message",
     "Publishing is paused, so credentials will not be revoked: :reason": "النشر متوقف مؤقتًا، لذا لن يتم إبطال بيانات الاعتماد: :reason",
     "Publishing is paused, so no credentials were checked: :reason": "النشر متوقف مؤقتًا، لذا لم يتم التحقق من أي بيانات اعتماد: :reason",
     "Publishing is paused, so no credentials were revoked: :reason": "النشر متوقف مؤقتًا، لذا لم يتم إبطال أي بيانات اعتماد: :reason",

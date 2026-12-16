@@ -201,6 +201,29 @@ final readonly class Violation implements JsonSerializable
 	}
 
 	/**
+	 * Gets the message with the post it belongs to, for a thread.
+	 *
+	 * A violation that belongs to a segment is prefixed with its 1-based post
+	 * number ("Post 3: …"), so a thread's messages say which post to fix. A
+	 * violation without a segment returns the bare message. Use `message` for a
+	 * single post, and this for a thread.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return string The message, translated.
+	 */
+	public function describe(): string
+	{
+		if ( null === $this->segment ) {
+			return $this->message;
+		}
+
+		$described = __( 'Post :number: :message', [ 'number' => $this->segment + 1, 'message' => $this->message ] );
+
+		return is_string( $described ) ? $described : $this->message;
+	}
+
+	/**
 	 * Checks whether the violation blocks the target. Only `link_card_dropped` doesn't.
 	 *
 	 * @since 1.0.0

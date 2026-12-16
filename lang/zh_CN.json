@@ -35,6 +35,7 @@
     "Media item :item is a type this network doesn't accept.": "媒体项 :item 的类型不被此网络接受。",
     "No free Bluesky record key was found for the post.": "未找到可用于该帖子的空闲 Bluesky 记录键。",
     "No social network driver is registered for [:network].": "没有为 [:network] 注册社交网络驱动。",
+    "Post :number: :message": "第 :number 条帖子：:message",
     "Publishing is paused, so credentials will not be revoked: :reason": "发布已暂停，因此不会撤销凭据：:reason",
     "Publishing is paused, so no credentials were checked: :reason": "发布已暂停，因此未检查任何凭据：:reason",
     "Publishing is paused, so no credentials were revoked: :reason": "发布已暂停，因此未撤销任何凭据：:reason",

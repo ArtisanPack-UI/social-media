@@ -122,6 +122,8 @@ foreach ( $post->targets as $target ) {
 
 Each `Violation` has a `code` (such as `text_too_long` or `thread_unsupported`), a `message` ready to display, and the `segment`, `index`, `limit` and `actual` values it applies to. `toArray()` serializes it for a frontend.
 
+For a [thread](threads.md), say which post each message is about: show `segment + 1` next to it, or use `describe()`, which returns the message prefixed with the post number (`Post 3: …`). Show each message next to the field it applies to, and tie the two together with `aria-describedby`, so people using screen readers hear the problem when they reach that post. When a thread's target is skipped, its `error` already names each post this way.
+
 To check content that isn't saved yet, such as a live character count in a composer, pass the account's capabilities and the segments to `validate()`:
 
 ```php
