@@ -12,6 +12,8 @@ Every model stores its dates in UTC and casts them to `CarbonImmutable`. Status 
 
 The models are `ArtisanPackUI\SocialMedia\Models\*` and the enums are `ArtisanPackUI\SocialMedia\Enums\*`.
 
+> **Note:** Every string column is plain text, and many hold text from a network or your users: an account's `display_name`, `handle` and `status_message`, a segment's `body`, and a target's `error`, which can include a network's own error message. Print them with `{{ }}` in Blade and `x-text` or `textContent` in JavaScript, never `{!! !!}`, `x-html` or `innerHTML`. URL columns such as `avatar_url`, `profile_url` and a segment's `external_url` only ever hold http(s) URLs.
+
 ## SocialAccount
 
 `ArtisanPackUI\SocialMedia\Models\SocialAccount`, table `social_media_accounts`. A connected account on one network. Accounts are unique on (`network`, `external_id`).
