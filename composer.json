@@ -20,6 +20,7 @@
   ],
   "require": {
     "php": "^8.3",
+    "ext-curl": "*",
     "artisanpack-ui/core": "^1.3",
     "illuminate/console": "^12.0|^13.0",
     "illuminate/database": "^12.0|^13.0",
@@ -37,9 +38,16 @@
     "pestphp/pest": "^3.8|^4.0|^5.0",
     "pestphp/pest-plugin-laravel": "^3.2|^4.0|^5.0"
   },
+  "suggest": {
+    "ext-imagick": "Prepares images for upload (preferred).",
+    "ext-gd": "Prepares images for upload when Imagick isn't installed.",
+    "ext-intl": "Faster grapheme counting and international domain names.",
+    "ext-exif": "Rotates JPEGs upright before upload."
+  },
   "autoload": {
     "psr-4": {
-      "ArtisanPackUI\\SocialMedia\\": "src/"
+      "ArtisanPackUI\\SocialMedia\\": "src/",
+      "ArtisanPackUI\\SocialMedia\\Database\\Factories\\": "database/factories/"
     }
   },
   "autoload-dev": {

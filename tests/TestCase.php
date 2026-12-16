@@ -32,7 +32,11 @@ abstract class TestCase extends BaseTestCase
 	}
 
 	/**
-	 * Defines the test environment: an app key for encryption and an in-memory SQLite database.
+	 * Defines the test environment: an app key for encryption and a database.
+	 *
+	 * The database is in-memory SQLite, unless `DB_CONNECTION` names `mysql` or
+	 * `pgsql`. CI uses that to run the migrations and model tests against each
+	 * engine, configured through testbench's usual `DB_*` variables.
 	 *
 	 * @since 1.0.0
 	 *
@@ -41,6 +45,15 @@ abstract class TestCase extends BaseTestCase
 	protected function defineEnvironment( $app ): void
 	{
 		$app['config']->set( 'app.key', 'base64:' . base64_encode( random_bytes( 32 ) ) );
+
+		$connection = getenv( 'DB_CONNECTION' );
+
+		if ( in_array( $connection, [ 'mysql', 'pgsql' ], true ) ) {
+			$app['config']->set( 'database.default', $connection );
+
+			return;
+		}
+
 		$app['config']->set( 'database.default', 'testbench' );
 		$app['config']->set( 'database.connections.testbench', [
 			'driver'                  => 'sqlite',

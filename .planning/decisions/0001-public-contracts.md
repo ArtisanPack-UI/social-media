@@ -41,7 +41,7 @@ ArtisanPackUI\SocialMedia\
     Bluesky\{BlueskyDriver, BlueskyClient, BlueskyAuth, BlueskyAuthPayload,
              BlueskyIdentity, BlueskyMediaUploader}
     Tumblr\{TumblrDriver, TumblrClient, TumblrAuth, TumblrAuthPayload,
-            TumblrAppCredentials, TumblrGrant, TumblrMediaUploader}
+            TumblrAppCredentials, TumblrGrant, TumblrApi, TumblrBlog, TumblrNpf}
   Contracts\{PublishingGate, MediaResolver}
   Support\{GateDecision, ResolvedMedia, OpenPublishingGate}
 ```
@@ -145,7 +145,7 @@ Replies are a separate method on a capability interface, not a nullable argument
 
 | Class | Fields | Notes |
 |---|---|---|
-| `PublishRequest` | `idempotencyKey: string`, `body: string`, `media: list<PreparedMedia>`, `link: ?LinkCard`, `position: int` | `link` is set on segment 0 only. The job sends the request unchanged on every retry. |
+| `PublishRequest` | `idempotencyKey: string`, `body: string`, `media: list<PreparedMedia>`, `link: ?LinkCard`, `position: int`, `language: ?string` | `link` is set on segment 0 only. `language` is the post's BCP-47 tag, or null. The job sends the request unchanged on every retry. |
 | `PreparedMedia` | `path: string`, `mime: string`, `altText: ?string`, `width: int`, `height: int`, `bytes: int` | Already within the network's limits (`ImagePreparer`, #13). The client uploads it through its own `{Name}MediaUploader` as part of `publish()`. |
 | `LinkCard` | `url: string`, `title: ?string`, `description: ?string`, `thumbnail: ?PreparedMedia` | Built from the target's `link_preview`. Bluesky renders an external embed from it. Mastodon ignores everything but the URL in the body. Tumblr uses a link block. |
 | `PostReference` | `id: string`, `url: ?string`, `meta: array<string, scalar>` | `id` is the network's id: the Mastodon status id, the Bluesky AT-URI or the Tumblr post id. `meta` holds what threading needs beyond the id, such as the Bluesky `cid`. |
@@ -174,6 +174,8 @@ Replies are a separate method on a capability interface, not a nullable argument
 - clock id: the low 10 bits of `rand_b`
 
 Keys stay time-ordered, and the same segment always gets the same key. Before re-sending after an ambiguous failure, the client calls `com.atproto.repo.getRecord` for that key. If the record exists, the client returns it as the published post instead of creating it again. That's why the guarantee is `permanent()`.
+
+Two UUIDv7 keys made in the same millisecond share `rand_a` and can share the low bits of `rand_b`, so their TIDs can collide (#16 measured about 1 in 7,000 keys with ramsey/uuid). Each record therefore carries the segment's full idempotency key in an extra `artisanpackIdempotencyKey` field, which lexicon records allow. A `getRecord` hit only counts when that field matches. A key that holds another segment's record is skipped, and the client tries the same timestamp plus 1, 2, … microseconds (at most 16 keys). The sequence is the same on every attempt, so a retry walks to its own record. The PDS answers a duplicate rkey on `createRecord` with a generic 500 (an `Error` thrown by the MST), so that write is ambiguous and is resolved the same way.
 
 ## Stateless auth helpers
 
@@ -232,6 +234,20 @@ The host persists it through the package with `SocialAccount::connect( Connected
 
 Tumblr has no revoke endpoint. `TumblrAppCredentials` holds `clientId` and `clientSecret`, which the host collects in its settings.
 
+Notes from #17:
+
+- Tumblr documents no PKCE parameters, so `authorizeUrl` sends none. Disconnecting a blog doesn't revoke the grant: the user removes the app in their Tumblr settings.
+- `exchangeCode` refuses a token response without a refresh token (an `AuthenticationException` asking for `offline_access`). A missing `expires_in` is taken as 2520 seconds, the docs' example value, so `expiresAt()` is never `null` and #18 always refreshes.
+- `refresh` keeps the old refresh token when none comes back, and the old scope when none is sent.
+- Images travel in the same multipart request as the post (`json` part first, then one part per image named by its NPF `identifier`), so there's no separate uploader. `TumblrNpf` builds the content blocks. A link card becomes a `link` block with only the fields it has; a thumbnail file can't be attached, and with only a URL Tumblr fetches the OpenGraph data itself.
+- Post metrics read up to 5 pages of 20 recent posts and match them by id, then look the rest up with `?id=`. `api_key` is sent alongside the bearer token, since the docs list `/posts` as API-key authenticated.
+- Because an ambiguous Tumblr post fails for good, `TumblrApi` separates a connection that was never made (curl resolve, connect, TLS and proxy failures, and connect timeouts) from one lost after sending. The first is a retryable rejection even for a post. 503 means posting is switched off, so it's retryable and never ambiguous.
+- The credential key is `tumblr:{client_id}:{primary blog UUID}`, not `tumblr:{user_name}` as first planned. The user name follows the primary blog's name, which can be renamed and then taken by someone else, and `AccountCredentials::refresh()` writes a refreshed payload to every account with the key, so two logins sharing a name-based key would overwrite each other's tokens. The UUID is stored as `grant_id` and kept across refreshes. The client id is part of the key so a blog reconnected through a new app doesn't share a key with siblings still on the old app's grant.
+- `expires_at` counts from the token request, not from after the profile lookup.
+- `AccountCredentials::refresh()` re-reads the stored payload before refreshing, and again when the refresh is refused. When a sibling blog has already rotated the shared refresh token, the account takes the stored payload instead of spending a stale token or asking for a reconnect. #18 added the lock on the credential key; a refresh that still finds nothing new and is refused moves every account on the grant to `reconnect_required`, since they share the dead grant.
+- `SafeHttp` throws `RequestNotSentException` (a `ConnectionException`) when its deadline runs out before the first hop is sent, so Tumblr retries it even for a post.
+- The daily caps (`403` with `8023` or `8004`) reset at midnight US Eastern: the `reset_at` in the docs' `/v2/user/limits` example is 05:00 UTC.
+
 ## Encrypted auth payload
 
 `social_accounts.auth` is stored encrypted, through a custom cast (#6), as JSON. It hydrates into the driver's `AuthPayload` class:
@@ -263,7 +279,7 @@ interface AuthPayload
 |---|---|---|---|
 | Mastodon | `instance_url`, `client_id`, `client_secret`, `access_token`, `token_type`, `scope`, `created_at` | `null` | `mastodon:{instance host}:{account id}` |
 | Bluesky | `did`, `pds_url`, `app_password`, `access_jwt`, `refresh_jwt`, `access_expires_at`, `refresh_expires_at` | `access_expires_at`, read from the JWT `exp` | `bluesky:{did}` |
-| Tumblr | `client_id`, `client_secret`, `access_token`, `refresh_token`, `expires_at`, `scope`, `user_name` | `expires_at`. Access tokens last well under an hour. | `tumblr:{user_name}` |
+| Tumblr | `client_id`, `client_secret`, `access_token`, `refresh_token`, `expires_at`, `scope`, `user_name`, `token_type`, `grant_id` | `expires_at`. Access tokens last well under an hour. | `tumblr:{client_id}:{primary blog UUID}` (`grant_id`); `tumblr:{client_id}:name:{user_name}` for a login with no blogs |
 
 Non-secret facts that the UI or queries need stay in plain columns or `metadata`, not only in the payload. Examples: the DID, the PDS URL, the instance URL, cached instance limits. Some of them, such as the DID, appear in both places on purpose. The client still needs them when metadata is stale, and the copy in the payload is the one it trusts.
 
@@ -375,7 +391,7 @@ The contracts above need a few things that other design issues own:
   - `social_accounts` needs an indexed, non-secret `credential_key` column for shared-grant refresh.
 - **#3:** the reaper and the retry backoff must leave Mastodon retries inside its one-hour idempotency window. A gate closed at `release()` leaves the post `held`. Whether a held post can later go `missed` is for #3 to decide.
 - **#4:** `NetworkDriver::capabilities()` takes an optional account so Mastodon limits come from the instance. Thread support is in both places: on the client (`SupportsThreads`) for behavior, and on `NetworkCapabilities` for the UI.
-- **#23:** teardown checks the publishing gate before revoking anything.
+- **#23:** teardown checks the publishing gate before revoking anything. As built, `AccountRevoker` checks it before starting and again before each network call. Revocation goes through an optional `RevokesAuth` driver contract, so `NetworkDriver` stays unchanged; Mastodon and Bluesky implement it, and Tumblr doesn't. It runs once per credential key.
 
 ## Alternatives considered
 

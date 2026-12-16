@@ -10,6 +10,7 @@ $finder = Finder::create()
         __DIR__ . '/src',
         __DIR__ . '/tests',
         __DIR__ . '/config',
+        __DIR__ . '/database',
     ])
     ->name('*.php')
     ->notName('*.blade.php')
@@ -69,6 +70,7 @@ $config
         'ordered_class_elements' => [
             'order' => [
                 'use_trait',
+                'case',
                 'constant_public',
                 'constant_protected',
                 'constant_private',

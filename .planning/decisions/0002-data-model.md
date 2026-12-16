@@ -58,6 +58,7 @@ There are no soft deletes. `disconnected` is the soft state. Targets keep pointi
 | `status` | string(32) | `PostStatus`: `draft`, `scheduled`, `held`, `publishing`, `published`, `partial`, `failed`, `missed` or `canceled` |
 | `scheduled_at` | dateTime nullable | UTC. Publish-now stamps the current time, so every post that isn't a draft has a calendar position. |
 | `created_by_user_id` | string(64) nullable | Opaque host user id, with no foreign key |
+| `language` | string(35) nullable | The post's BCP-47 language tag, sent as Bluesky `langs` and Mastodon `language` |
 | `created_at`, `updated_at` | dateTime | |
 
 Indexes:
@@ -80,6 +81,7 @@ Indexes:
 | `error_kind` | string(32) nullable | `rejected`, `ambiguous`, `rate_limited` or `authentication` (0001). Lets the UI show "may have posted" without parsing the message. |
 | `attempts` | unsignedSmallInteger | Default 0 |
 | `publishing_started_at` | dateTime nullable | Set on entering `publishing`, cleared on leaving it. The reaper's clock: `updated_at` moves for unrelated reasons. |
+| `retry_at` | dateTime nullable | When a delayed retry (backoff or rate-limit wait) is due. Set when a retryable failure returns the target to `pending`, cleared when it's claimed. The stuck-post reaper leaves a target alone until this has passed (#11). |
 | `published_at` | dateTime nullable | |
 | `created_at`, `updated_at` | dateTime | |
 
