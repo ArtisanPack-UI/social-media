@@ -15,6 +15,7 @@ namespace ArtisanPackUI\SocialMedia\Networks\Tumblr;
 
 use ArtisanPackUI\SocialMedia\Networks\Contracts\AuthPayload;
 use Carbon\CarbonImmutable;
+use SensitiveParameter;
 
 /**
  * A Tumblr login's stored credentials.
@@ -57,15 +58,40 @@ final readonly class TumblrAuthPayload implements AuthPayload
 	 */
 	public function __construct(
 		public string $clientId,
-		public string $clientSecret,
-		public string $accessToken,
-		public string $refreshToken,
+		#[SensitiveParameter] public string $clientSecret,
+		#[SensitiveParameter] public string $accessToken,
+		#[SensitiveParameter] public string $refreshToken,
 		public ?int $expiresAt,
 		public string $scope,
 		public string $userName,
 		public string $tokenType = 'bearer',
 		public string $grantId = '',
 	) {
+	}
+
+	/**
+	 * Gets the payload's fields for var_dump(), print_r() and debug dumps.
+	 *
+	 * Secret values are replaced with `[redacted]`, so a dump in a log, a
+	 * debug bar or Telescope never shows them.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return array<string, mixed> The fields, with secrets redacted.
+	 */
+	public function __debugInfo(): array
+	{
+		return [
+			'clientId'     => $this->clientId,
+			'clientSecret' => self::redacted( $this->clientSecret ),
+			'accessToken'  => self::redacted( $this->accessToken ),
+			'refreshToken' => self::redacted( $this->refreshToken ),
+			'expiresAt'    => $this->expiresAt,
+			'scope'        => $this->scope,
+			'userName'     => $this->userName,
+			'tokenType'    => $this->tokenType,
+			'grantId'      => $this->grantId,
+		];
 	}
 
 	/**
@@ -201,5 +227,19 @@ final readonly class TumblrAuthPayload implements AuthPayload
 			'token_type'    => $this->tokenType,
 			'grant_id'      => $this->grantId,
 		];
+	}
+
+	/**
+	 * Redacts a secret for a debug dump.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string|null  $value  The secret.
+	 *
+	 * @return string|null `[redacted]`, or the value itself when it's empty or null.
+	 */
+	private static function redacted( ?string $value ): ?string
+	{
+		return null === $value || '' === $value ? $value : '[redacted]';
 	}
 }

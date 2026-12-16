@@ -33,6 +33,18 @@ use RuntimeException;
 class GdImageEngine implements ImageEngine
 {
 	/**
+	 * The most memory a decode may need when PHP has no memory limit: 2 GiB.
+	 *
+	 * Without a limit, a decompression bomb would otherwise run the worker
+	 * into the operating system's out-of-memory killer.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var int
+	 */
+	protected const UNLIMITED_MEMORY_CAP = 2_147_483_648;
+
+	/**
 	 * Each type's GD type flag, reader and writer.
 	 *
 	 * @since 1.0.0
@@ -135,7 +147,7 @@ class GdImageEngine implements ImageEngine
 	 * file declaring huge dimensions (a decompression bomb) would kill the
 	 * worker. The decoded size is estimated from the header before decoding:
 	 * the source, a resized copy and a rotated copy, at 4 bytes per pixel plus
-	 * overhead.
+	 * overhead. With no memory limit, UNLIMITED_MEMORY_CAP is the ceiling.
 	 *
 	 * @since 1.0.0
 	 *
@@ -150,13 +162,14 @@ class GdImageEngine implements ImageEngine
 		$info  = @getimagesize( $path );
 		$limit = $this->memoryLimit();
 
-		if ( false === $info || null === $limit ) {
+		if ( false === $info ) {
 			return;
 		}
 
-		$needed = (int) ceil( $info[0] * $info[1] * 4 * 2.5 );
+		$needed    = (int) ceil( $info[0] * $info[1] * 4 * 2.5 );
+		$available = null === $limit ? self::UNLIMITED_MEMORY_CAP : $limit - memory_get_usage();
 
-		if ( $needed > $limit - memory_get_usage() ) {
+		if ( $needed > $available ) {
 			throw new RuntimeException( sprintf( 'Decoding a %d × %d image needs more memory than PHP has left.', $info[0], $info[1] ) );
 		}
 	}

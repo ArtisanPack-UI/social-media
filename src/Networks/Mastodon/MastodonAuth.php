@@ -19,6 +19,7 @@ use ArtisanPackUI\SocialMedia\Networks\Exceptions\RejectedException;
 use ArtisanPackUI\SocialMedia\Networks\Http\UnsafeRequestException;
 use ArtisanPackUI\SocialMedia\Networks\Network;
 use InvalidArgumentException;
+use SensitiveParameter;
 
 /**
  * Stateless helpers for connecting a Mastodon account.
@@ -200,7 +201,7 @@ class MastodonAuth
 	 *
 	 * @return ConnectedAccount The account, with the instance's limits in `metadata.instance_limits`.
 	 */
-	public function exchangeCode( MastodonAppRegistration $app, string $code, string $redirectUri, ?string $codeVerifier = null ): ConnectedAccount
+	public function exchangeCode( MastodonAppRegistration $app, #[SensitiveParameter] string $code, string $redirectUri, #[SensitiveParameter] ?string $codeVerifier = null ): ConnectedAccount
 	{
 		$this->ensureRegistered( $app, $redirectUri );
 
@@ -272,7 +273,7 @@ class MastodonAuth
 	 *
 	 * @throws RejectedException When the instance refuses the revoke.
 	 */
-	public function revoke( MastodonAppRegistration $app, string $accessToken ): void
+	public function revoke( MastodonAppRegistration $app, #[SensitiveParameter] string $accessToken ): void
 	{
 		$this->api->send( 'POST', $app->instanceUrl, '/oauth/revoke', 'revoke', [
 			'form_params' => [
@@ -307,7 +308,7 @@ class MastodonAuth
 	 * @param  MastodonAppRegistration  $app          The registration that issued the token.
 	 * @param  string                   $accessToken  The token.
 	 */
-	protected function revokeQuietly( MastodonAppRegistration $app, string $accessToken ): void
+	protected function revokeQuietly( MastodonAppRegistration $app, #[SensitiveParameter] string $accessToken ): void
 	{
 		try {
 			$this->revoke( $app, $accessToken );

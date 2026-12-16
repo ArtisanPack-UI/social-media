@@ -18,6 +18,7 @@ use ArtisanPackUI\SocialMedia\Networks\Exceptions\AuthenticationException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RateLimitedException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RejectedException;
 use ArtisanPackUI\SocialMedia\Networks\Network;
+use SensitiveParameter;
 
 /**
  * Stateless helpers for connecting a Bluesky account with an app password.
@@ -86,7 +87,7 @@ class BlueskyAuth
 	 *
 	 * @return ConnectedAccount The account. Its external id is the DID, and `metadata` holds the DID and PDS URL.
 	 */
-	public function createSession( string $identifier, string $appPassword ): ConnectedAccount
+	public function createSession( string $identifier, #[SensitiveParameter] string $appPassword ): ConnectedAccount
 	{
 		$identifier  = trim( $identifier );
 		$appPassword = trim( $appPassword );
@@ -186,7 +187,7 @@ class BlueskyAuth
 	 *
 	 * @return BlueskyAuthPayload The session.
 	 */
-	public function startSession( BlueskyIdentity $identity, string $appPassword, string $operation ): BlueskyAuthPayload
+	public function startSession( BlueskyIdentity $identity, #[SensitiveParameter] string $appPassword, string $operation ): BlueskyAuthPayload
 	{
 		$response = $this->api->call( 'POST', $identity->pdsUrl, 'com.atproto.server.createSession', $operation, [
 			'json' => [ 'identifier' => $identity->did, 'password' => $appPassword ],
@@ -231,7 +232,7 @@ class BlueskyAuth
 	 *
 	 * @return BlueskyAuthPayload The payload.
 	 */
-	protected function payloadFrom( array $session, string $did, string $pdsUrl, string $appPassword, ?string $handle, string $operation ): BlueskyAuthPayload
+	protected function payloadFrom( #[SensitiveParameter] array $session, string $did, string $pdsUrl, #[SensitiveParameter] string $appPassword, ?string $handle, string $operation ): BlueskyAuthPayload
 	{
 		$access  = $session['accessJwt'] ?? null;
 		$refresh = $session['refreshJwt'] ?? null;

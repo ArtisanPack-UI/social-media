@@ -23,6 +23,7 @@ use Illuminate\Http\Client\Response;
 use InvalidArgumentException;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use SensitiveParameter;
 use Throwable;
 
 /**
@@ -47,9 +48,11 @@ use Throwable;
  * off by default and must stay off in production.
  *
  * Requests go through Laravel's HTTP client, so `Http::fake()` works in
- * tests. Pinning needs the curl extension: without it, a URL whose host must
- * be resolved is refused. Pinned requests bypass proxies, since a proxy would
- * resolve the host itself.
+ * tests. Pinning needs the curl extension and Guzzle's curl handler: without
+ * the extension, a URL whose host must be resolved is refused, and a response
+ * from any address but the checked one (a transport that ignored the pin) is
+ * refused too. Pinned requests bypass proxies, since a proxy would resolve
+ * the host itself.
  *
  * The `timeout` covers the whole call, redirects included, but PHP can't
  * interrupt a system DNS lookup: a lookup that hangs can overrun it, and the
@@ -190,7 +193,7 @@ class SafeHttp
 	 *
 	 * @return Response The response, with its body fully read.
 	 */
-	public function get( string $url, array $query = [], array $headers = [] ): Response
+	public function get( string $url, array $query = [], #[SensitiveParameter] array $headers = [] ): Response
 	{
 		return $this->send( 'GET', $url, array_filter( [ 'query' => $query, 'headers' => $headers ], fn ( array $value ): bool => [] !== $value ) );
 	}
@@ -211,7 +214,7 @@ class SafeHttp
 	 *
 	 * @return Response The response, with its body fully read.
 	 */
-	public function send( string $method, string $url, array $options = [] ): Response
+	public function send( string $method, string $url, #[SensitiveParameter] array $options = [] ): Response
 	{
 		$unknown = array_diff( array_keys( $options ), self::OPTIONS );
 
@@ -500,6 +503,38 @@ class SafeHttp
 	}
 
 	/**
+	 * Checks that a pinned request really connected to the checked address.
+	 *
+	 * The pin is a curl option, which any other Guzzle handler (a stream or
+	 * coroutine handler, or a custom stack) silently ignores, resolving the
+	 * host again. So the address curl reports it connected to (`primary_ip`)
+	 * must be the checked one. A response with no address counts only when it
+	 * never went over the network: a faked response, whose transfer stats
+	 * carry no transfer time. Any other transport is refused.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  Response  $response  The response.
+	 * @param  string    $address   The checked address.
+	 *
+	 * @return bool Whether the connection was made to it.
+	 */
+	protected function connectedToPin( Response $response, string $address ): bool
+	{
+		$connectedTo = $response->handlerStats()['primary_ip'] ?? null;
+
+		if ( is_string( $connectedTo ) && '' !== $connectedTo ) {
+			$connected = @inet_pton( trim( $connectedTo, '[]' ) );
+
+			return false !== $connected && $connected === @inet_pton( $address );
+		}
+
+		$stats = $response->transferStats;
+
+		return null !== $stats && null === $stats->getTransferTime() && [] === $stats->getHandlerStats();
+	}
+
+	/**
 	 * Applies a `query` option to a URL, as Guzzle would.
 	 *
 	 * Folding it in before the check means the URL that's checked, sent and
@@ -595,12 +630,12 @@ class SafeHttp
 	 * @param  float                 $timeout   The time left before the whole request's deadline, in seconds.
 	 * @param  int|null              $maxBytes  The body limit. Null for HEAD, which has no body.
 	 *
-	 * @throws UnsafeRequestException When the body is over the limit, or the address can't be pinned.
+	 * @throws UnsafeRequestException When the body is over the limit, the address can't be pinned, or the transport didn't connect to it.
 	 * @throws ConnectionException    When the host can't be reached or the request times out.
 	 *
 	 * @return Response The response.
 	 */
-	protected function dispatch( string $method, SafeUrl $target, array $options, float $timeout, ?int $maxBytes ): Response
+	protected function dispatch( string $method, SafeUrl $target, #[SensitiveParameter] array $options, float $timeout, ?int $maxBytes ): Response
 	{
 		if ( null !== $target->address && ! $this->canPin() ) {
 			throw UnsafeRequestException::pinUnavailable( $target->host );
@@ -633,6 +668,10 @@ class SafeHttp
 			}
 
 			throw $exception;
+		}
+
+		if ( null !== $target->address && ! $this->connectedToPin( $response, $target->address ) ) {
+			throw UnsafeRequestException::pinUnverified( $target->host );
 		}
 
 		if ( null === $sink ) {

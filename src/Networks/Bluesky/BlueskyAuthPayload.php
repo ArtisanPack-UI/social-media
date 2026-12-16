@@ -15,6 +15,7 @@ namespace ArtisanPackUI\SocialMedia\Networks\Bluesky;
 
 use ArtisanPackUI\SocialMedia\Networks\Contracts\AuthPayload;
 use Carbon\CarbonImmutable;
+use SensitiveParameter;
 
 /**
  * A Bluesky account's stored session.
@@ -67,13 +68,37 @@ final readonly class BlueskyAuthPayload implements AuthPayload
 	public function __construct(
 		public string $did,
 		public string $pdsUrl,
-		public string $appPassword,
-		public string $accessJwt,
-		public string $refreshJwt,
+		#[SensitiveParameter] public string $appPassword,
+		#[SensitiveParameter] public string $accessJwt,
+		#[SensitiveParameter] public string $refreshJwt,
 		public ?int $accessExpiresAt = null,
 		public ?int $refreshExpiresAt = null,
 		public ?string $handle = null,
 	) {
+	}
+
+	/**
+	 * Gets the payload's fields for var_dump(), print_r() and debug dumps.
+	 *
+	 * Secret values are replaced with `[redacted]`, so a dump in a log, a
+	 * debug bar or Telescope never shows them.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return array<string, mixed> The fields, with secrets redacted.
+	 */
+	public function __debugInfo(): array
+	{
+		return [
+			'did'              => $this->did,
+			'pdsUrl'           => $this->pdsUrl,
+			'appPassword'      => self::redacted( $this->appPassword ),
+			'accessJwt'        => self::redacted( $this->accessJwt ),
+			'refreshJwt'       => self::redacted( $this->refreshJwt ),
+			'accessExpiresAt'  => $this->accessExpiresAt,
+			'refreshExpiresAt' => $this->refreshExpiresAt,
+			'handle'           => $this->handle,
+		];
 	}
 
 	/**
@@ -120,7 +145,7 @@ final readonly class BlueskyAuthPayload implements AuthPayload
 	 *
 	 * @return self The payload, with expiries read from the JWTs.
 	 */
-	public static function fromSession( string $did, string $pdsUrl, string $appPassword, string $accessJwt, string $refreshJwt, ?string $handle = null ): self
+	public static function fromSession( string $did, string $pdsUrl, #[SensitiveParameter] string $appPassword, #[SensitiveParameter] string $accessJwt, #[SensitiveParameter] string $refreshJwt, ?string $handle = null ): self
 	{
 		return new self(
 			did: $did,
@@ -226,5 +251,19 @@ final readonly class BlueskyAuthPayload implements AuthPayload
 			'access_expires_at'  => $this->accessExpiresAt,
 			'refresh_expires_at' => $this->refreshExpiresAt,
 		];
+	}
+
+	/**
+	 * Redacts a secret for a debug dump.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string|null  $value  The secret.
+	 *
+	 * @return string|null `[redacted]`, or the value itself when it's empty or null.
+	 */
+	private static function redacted( ?string $value ): ?string
+	{
+		return null === $value || '' === $value ? $value : '[redacted]';
 	}
 }

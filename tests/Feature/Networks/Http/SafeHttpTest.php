@@ -653,3 +653,55 @@ it( 'drops a trailing ideographic full stop after converting an international ho
 
 	expect( ( $this->safeHttp )()->check( 'https://bücher.example。/' )->host )->toBe( 'xn--bcher-kva.example' );
 } )->skip( ! function_exists( 'idn_to_ascii' ), 'Needs the intl extension.' );
+
+describe( 'pin verification', function (): void {
+	beforeEach( function (): void {
+		Http::preventStrayRequests( false );
+
+		$this->transport = function ( array $handlerStats, ?float $transferTime = 0.01, bool $reportStats = true ): void {
+			Http::globalMiddleware( static fn ( callable $next ): Closure => static function ( Psr\Http\Message\RequestInterface $request, array $options ) use ( $handlerStats, $transferTime, $reportStats ): GuzzleHttp\Promise\PromiseInterface {
+				$response = new GuzzleHttp\Psr7\Response( 200, [], 'ok' );
+
+				if ( $reportStats && isset( $options['on_stats'] ) ) {
+					$options['on_stats']( new GuzzleHttp\TransferStats( $request, $response, $transferTime, null, $handlerStats ) );
+				}
+
+				return GuzzleHttp\Promise\Create::promiseFor( $response );
+			} );
+		};
+	} );
+
+	it( 'refuses a pinned request whose transport connected elsewhere', function (): void {
+		( $this->transport )( [ 'primary_ip' => '10.0.0.5' ] );
+
+		$exception = ( $this->refusal )( fn () => ( $this->safeHttp )()->get( 'https://mastodon.example/api/v1/instance' ) );
+
+		expect( $exception->reason )->toBe( UnsafeRequestException::PIN_UNAVAILABLE )
+			->and( $exception->host )->toBe( 'mastodon.example' )
+			->and( $exception->getMessage() )->toContain( 'didn\'t connect to the checked address' );
+	} );
+
+	it( 'accepts a pinned request that connected to the checked address', function ( string $host, string $primaryIp ): void {
+		( $this->transport )( [ 'primary_ip' => $primaryIp ] );
+
+		expect( ( $this->safeHttp )()->get( 'https://' . $host . '/api/v1/instance' )->body() )->toBe( 'ok' );
+	} )->with( [
+		'IPv4'           => [ 'mastodon.example', '203.0.114.10' ],
+		'IPv6, expanded' => [ 'v6only.example', '2606:4700:0000:0000:0000:0000:0000:0030' ],
+	] );
+
+	it( 'refuses a pinned request whose transport can\'t say where it connected', function ( ?float $transferTime, bool $reportStats ): void {
+		( $this->transport )( [], $transferTime, $reportStats );
+
+		expect( ( $this->refusal )( fn () => ( $this->safeHttp )()->get( 'https://mastodon.example/' ) )->reason )->toBe( UnsafeRequestException::PIN_UNAVAILABLE );
+	} )->with( [
+		'stats without an address' => [ 0.01, true ],
+		'no stats at all'          => [ null, false ],
+	] );
+
+	it( 'still accepts faked responses, which never touch the network', function (): void {
+		Http::fake( [ 'mastodon.example/*' => Http::response( 'faked' ) ] );
+
+		expect( ( $this->safeHttp )()->get( 'https://mastodon.example/api/v1/instance' )->body() )->toBe( 'faked' );
+	} );
+} );

@@ -26,6 +26,7 @@ use ArtisanPackUI\SocialMedia\Networks\Support\RateLimitHeaders;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Str;
+use SensitiveParameter;
 
 /**
  * Sends requests to a Mastodon instance and classifies their failures.
@@ -124,7 +125,7 @@ class MastodonApi
 	 *
 	 * @return Response The 2xx response.
 	 */
-	public function send( string $method, string $instanceUrl, string $path, string $operation, array $options = [], ?string $token = null, bool $posting = false ): Response
+	public function send( string $method, string $instanceUrl, string $path, string $operation, #[SensitiveParameter] array $options = [], #[SensitiveParameter] ?string $token = null, bool $posting = false ): Response
 	{
 		$host    = static::hostOf( $instanceUrl );
 		$headers = [ 'Accept' => 'application/json' ];
@@ -223,7 +224,7 @@ class MastodonApi
 	 *
 	 * @return array<string, mixed> The limits, keyed as in MastodonCapabilities::INSTANCE_LIMIT_KEYS. Missing or invalid values are left out.
 	 */
-	public function instanceLimits( string $instanceUrl, ?string $token = null ): array
+	public function instanceLimits( string $instanceUrl, #[SensitiveParameter] ?string $token = null ): array
 	{
 		return static::extractLimits( $this->instance( $instanceUrl, $token ) );
 	}

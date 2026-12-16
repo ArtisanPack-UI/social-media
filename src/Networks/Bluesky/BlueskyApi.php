@@ -27,6 +27,7 @@ use GuzzleHttp\Exception\TransferException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Str;
+use SensitiveParameter;
 
 /**
  * Calls XRPC methods on a PDS and classifies their failures.
@@ -156,7 +157,7 @@ class BlueskyApi
 	 *
 	 * @return Response The 2xx response.
 	 */
-	public function call( string $method, string $serviceUrl, string $nsid, string $operation, array $options = [], ?string $token = null, bool $posting = false, array $query = [] ): Response
+	public function call( string $method, string $serviceUrl, string $nsid, string $operation, #[SensitiveParameter] array $options = [], #[SensitiveParameter] ?string $token = null, bool $posting = false, array $query = [] ): Response
 	{
 		$host    = static::hostOf( $serviceUrl );
 		$headers = [ 'Accept' => 'application/json' ];

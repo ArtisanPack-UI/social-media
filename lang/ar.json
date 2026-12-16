@@ -85,6 +85,7 @@
     "The connection to Tumblr failed or timed out.": "فشل الاتصال بـ Tumblr أو انتهت مهلته.",
     "The handle :handle could not be resolved.": "تعذّر تحليل اسم المستخدم :handle.",
     "The handle :handle is not claimed by the account it points to.": "الحساب الذي يشير إليه اسم المستخدم :handle لا يطالب به.",
+    "The host :host can't be contacted safely because the HTTP transport didn't connect to the checked address.": "يتعذّر الاتصال بالمضيف :host بأمان لأن ناقل HTTP لم يتصل بالعنوان الذي جرى التحقق منه.",
     "The host :host can't be contacted safely because the PHP curl extension is not installed.": "يتعذّر الاتصال بالمضيف :host بأمان لأن امتداد curl في PHP غير مثبّت.",
     "The host :host could not be found.": "تعذّر العثور على المضيف :host.",
     "The host :host is on a private or reserved network address, so it can't be contacted.": "المضيف :host يقع على عنوان شبكة خاص أو محجوز، لذا يتعذّر الاتصال به.",

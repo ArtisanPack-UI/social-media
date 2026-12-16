@@ -84,6 +84,10 @@ A network's stored credentials, encrypted at rest in the account's `auth` column
 | `toArray(): array` | `array<string, mixed>` | Serializes the payload for storage. Include a `v` version key. |
 | `static fromArray( array $data ): static` | `static` | Rebuilds a payload from `toArray()` output. |
 
+**Secrets in traces and dumps.** The bundled payloads (`BlueskyAuthPayload`, `MastodonAuthPayload`, `TumblrAuthPayload`), `MastodonAppRegistration`, `TumblrAppCredentials` and `FakeAuthPayload` mark every secret constructor parameter `#[\SensitiveParameter]`, and so do the network helpers that take a password, token, OAuth code or PKCE verifier (`BlueskyAuth`, `BlueskyApi::call()`, `MastodonApi::send()`, `MastodonAuth::exchangeCode()`, `TumblrApi::send()`, `TumblrAuth::exchangeCode()`, `Pkce::challenge()`, `SafeHttp::send()` and others). An exception's stack trace, which Laravel writes to the log and to `failed_jobs.exception`, then shows `Object(SensitiveParameterValue)` instead of the first characters of the secret. Their `__debugInfo()` replaces each secret with `[redacted]`, so `var_dump()`, `print_r()` and Xdebug show the non-secret fields (DID, PDS URL, instance URL, client id, scope, expiry and so on) without the secrets. Symfony's VarDumper (`dump()`, `dd()`) reads public properties directly, so don't dump a payload there in production.
+
+A custom payload should do the same: mark its secret constructor parameters `#[\SensitiveParameter]`, mark any method parameter that receives a secret, and add a `__debugInfo()` that redacts them. See [Adding a network](../advanced/adding-a-network.md#credentials).
+
 ## Network keys and capabilities
 
 ### `NetworkCapabilities`

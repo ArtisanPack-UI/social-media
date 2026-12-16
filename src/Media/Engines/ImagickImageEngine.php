@@ -13,6 +13,7 @@ declare( strict_types=1 );
 
 namespace ArtisanPackUI\SocialMedia\Media\Engines;
 
+use ArtisanPackUI\SocialMedia\Media\ImagePreparer;
 use Imagick;
 use ImagickException;
 use RuntimeException;
@@ -87,16 +88,17 @@ class ImagickImageEngine implements ImageEngine
 	 * Opens an image, coalescing a GIF's frames and turning other images upright.
 	 *
 	 * The file is read through a handle, so ImageMagick never interprets the
-	 * path (frame ranges, format prefixes). It picks the decoder from the file's
-	 * signature, which the image preparer has already checked is one of the
-	 * types in FORMATS. CMYK JPEGs are converted to sRGB.
+	 * path (frame ranges, format prefixes). It's pinged first (probe()): a file
+	 * ImageMagick reads as any format but the one $mime names, or one too large
+	 * to decode safely, is refused before it's decoded. CMYK JPEGs are
+	 * converted to sRGB.
 	 *
 	 * @since 1.0.0
 	 *
 	 * @param  string  $path  The file.
 	 * @param  string  $mime  Its MIME type.
 	 *
-	 * @throws RuntimeException When Imagick can't read it.
+	 * @throws RuntimeException When Imagick can't read it, it isn't the type $mime names, or it's too large to decode.
 	 *
 	 * @return EditableImage The image.
 	 */
@@ -115,8 +117,16 @@ class ImagickImageEngine implements ImageEngine
 		}
 
 		try {
+			$this->probe( $handle, $path, $mime );
+
 			$image = new Imagick();
 			$image->readImageFile( $handle );
+
+			if ( ! $this->isFormat( $image->getImageFormat(), $mime ) ) {
+				$image->clear();
+
+				throw new RuntimeException( sprintf( 'The image at %s is not a %s file.', basename( $path ), $mime ) );
+			}
 
 			if ( Imagick::COLORSPACE_CMYK === $image->getImageColorspace() ) {
 				$image->transformImageColorspace( Imagick::COLORSPACE_SRGB );
@@ -134,6 +144,73 @@ class ImagickImageEngine implements ImageEngine
 		} finally {
 			fclose( $handle );
 		}
+	}
+
+	/**
+	 * Pings an image before it's decoded, refusing the wrong format and decompression bombs.
+	 *
+	 * Pinging reads only the headers. ImageMagick picks a decoder from the
+	 * bytes, not the type that was checked, so a file whose bytes it reads as
+	 * another format (a polyglot, or a delegate-backed format such as SVG or
+	 * PDF) is refused before any decoder runs. So is an image whose frames add
+	 * up to more than ImagePreparer::MAX_DECODE_FRAME_PIXELS, or one frame of
+	 * which is over ImagePreparer::MAX_DECODE_PIXELS. The handle is rewound
+	 * afterward. Imagick's process-wide resource limits are left alone,
+	 * because they would change them for the host app too.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  resource  $handle  The open file.
+	 * @param  string    $path    The file's path, for messages.
+	 * @param  string    $mime    The type the file was checked to be.
+	 *
+	 * @throws RuntimeException When the file isn't that type or is too large to decode.
+	 * @throws ImagickException When ImageMagick can't read the headers.
+	 *
+	 * @return void
+	 */
+	protected function probe( mixed $handle, string $path, string $mime ): void
+	{
+		$probe = new Imagick();
+
+		try {
+			$probe->pingImageFile( $handle );
+
+			if ( ! $this->isFormat( $probe->getImageFormat(), $mime ) ) {
+				throw new RuntimeException( sprintf( 'The image at %s is not a %s file.', basename( $path ), $mime ) );
+			}
+
+			$total = 0;
+
+			foreach ( $probe as $frame ) {
+				$pixels = $frame->getImageWidth() * $frame->getImageHeight();
+				$total += max( $pixels, $frame->getImagePage()['width'] * $frame->getImagePage()['height'] );
+
+				if ( $pixels > ImagePreparer::MAX_DECODE_PIXELS || $total > ImagePreparer::MAX_DECODE_FRAME_PIXELS ) {
+					throw new RuntimeException( sprintf( 'The image at %s is too large to decode.', basename( $path ) ) );
+				}
+			}
+		} finally {
+			$probe->clear();
+			rewind( $handle );
+		}
+	}
+
+	/**
+	 * Checks whether an ImageMagick format is the one a type maps to.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string  $format  The format ImageMagick read.
+	 * @param  string  $mime    The type.
+	 *
+	 * @return bool Whether they match. `JPG` counts as `JPEG`.
+	 */
+	protected function isFormat( string $format, string $mime ): bool
+	{
+		$format = strtoupper( $format );
+
+		return ( self::FORMATS[ $mime ] ?? null ) === ( 'JPG' === $format ? 'JPEG' : $format );
 	}
 
 	/**
