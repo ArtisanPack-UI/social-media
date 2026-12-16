@@ -14,6 +14,7 @@ declare( strict_types=1 );
 namespace ArtisanPackUI\SocialMedia\Database;
 
 use ArtisanPackUI\SocialMedia\Accounts\AccountRevoker;
+use ArtisanPackUI\SocialMedia\Accounts\RevocationReport;
 use Illuminate\Database\Migrations\MigrationRepositoryInterface;
 use Illuminate\Support\Facades\Schema;
 
@@ -26,6 +27,10 @@ use Illuminate\Support\Facades\Schema;
  * package's rows from the `migrations` table so a later `migrate` creates
  * the tables again. Running it twice does nothing more. Published copies of
  * the migrations are listed in the report for the host to delete.
+ *
+ * Run it with queue workers stopped and the application in maintenance mode:
+ * it doesn't lock out a reconnect or refresh that saves new credentials while
+ * it runs, and those would be dropped without being revoked.
  *
  * Migration rows are matched by the package's migration file names with any
  * date prefix, so copies published with `vendor:publish` are found too.
@@ -59,9 +64,25 @@ class Teardown
 	 */
 	public function run( bool $revoke = true ): TeardownReport
 	{
-		$revocation = $revoke && Schema::hasTable( Tables::ACCOUNTS ) ? $this->revoker->revokeAll() : null;
+		$revocation = $revoke ? $this->revoke() : null;
 
 		return new TeardownReport( $revocation, $this->dropTables(), $this->forgetMigrations(), $this->publishedMigrations() );
+	}
+
+	/**
+	 * Revokes every account's credentials, the first step of run().
+	 *
+	 * Callers running the steps themselves can show the report before any
+	 * table is dropped, so accounts that still need attention are known even
+	 * if a later step fails.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return RevocationReport|null The revocation, or null when there's no accounts table.
+	 */
+	public function revoke(): ?RevocationReport
+	{
+		return Schema::hasTable( Tables::ACCOUNTS ) ? $this->revoker->revokeAll() : null;
 	}
 
 	/**

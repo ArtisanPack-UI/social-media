@@ -91,10 +91,10 @@ describe( 'Bluesky', function (): void {
 			&& 'Bearer ' . $account->auth->refreshJwt === $request->header( 'Authorization' )[0] );
 	} );
 
-	it( 'counts a session that is already gone as ended', function (): void {
+	it( 'reports a session the PDS refuses as nothing revoked, since it isn\'t confirmed ended', function (): void {
 		Http::fake( [ 'pds.example/xrpc/com.atproto.server.deleteSession' => Http::response( [ 'error' => 'ExpiredToken', 'message' => 'Token has expired' ], 400 ) ] );
 
-		expect( ( $this->driver )( Network::BLUESKY )->revokeAuth( ( $this->bluesky )() ) )->toBeTrue();
+		expect( ( $this->driver )( Network::BLUESKY )->revokeAuth( ( $this->bluesky )() ) )->toBeFalse();
 	} );
 
 	it( 'has nothing to revoke without a session', function (): void {

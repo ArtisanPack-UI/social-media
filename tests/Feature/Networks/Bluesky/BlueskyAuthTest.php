@@ -324,11 +324,11 @@ describe( 'refreshing and deleting sessions', function (): void {
 		expect( ( $this->failure )( fn () => ( $this->auth )()->refreshSession( Bluesky::payload() ) ) )->toBeInstanceOf( AuthenticationException::class );
 	} );
 
-	it( 'deletes a session, treating one that is already gone as deleted', function (): void {
+	it( 'deletes a session, and reports one the PDS refuses as not confirmed, without an error', function (): void {
 		Http::fake( [ 'pds.example/xrpc/com.atproto.server.deleteSession' => Http::sequence()->push()->push( [ 'error' => 'ExpiredToken' ], 400 ) ] );
 
-		( $this->auth )()->deleteSession( Bluesky::payload() );
-		( $this->auth )()->deleteSession( Bluesky::payload() );
+		expect( ( $this->auth )()->deleteSession( Bluesky::payload() ) )->toBeTrue()
+			->and( ( $this->auth )()->deleteSession( Bluesky::payload() ) )->toBeFalse();
 
 		Http::assertSentCount( 2 );
 	} );

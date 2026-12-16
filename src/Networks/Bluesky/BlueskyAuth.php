@@ -143,25 +143,33 @@ class BlueskyAuth
 	}
 
 	/**
-	 * Ends a session with `deleteSession`. A session that's already gone counts as ended.
+	 * Ends a session with `deleteSession`.
+	 *
+	 * A session the PDS refuses to authenticate (expired, already deleted, or
+	 * an account that can't sign in) isn't an error, but it isn't confirmed
+	 * ended either, so false comes back.
 	 *
 	 * @since 1.0.0
 	 *
 	 * @param  BlueskyAuthPayload  $auth  The stored session.
 	 *
 	 * @throws RejectedException When the PDS refuses the call for another reason.
+	 *
+	 * @return bool True when the PDS ended the session, false when there was no session or the PDS refused its credentials.
 	 */
-	public function deleteSession( BlueskyAuthPayload $auth ): void
+	public function deleteSession( BlueskyAuthPayload $auth ): bool
 	{
 		if ( '' === $auth->refreshJwt || '' === $auth->pdsUrl ) {
-			return;
+			return false;
 		}
 
 		try {
 			$this->api->call( 'POST', $auth->pdsUrl, 'com.atproto.server.deleteSession', 'deleteSession', [], $auth->refreshJwt );
 		} catch ( AuthenticationException ) {
-			return;
+			return false;
 		}
+
+		return true;
 	}
 
 	/**

@@ -119,7 +119,8 @@ class BlueskyDriver implements NetworkDriver, RevokesAuth
 	 * Ends the account's stored session with `deleteSession`.
 	 *
 	 * The app password stays valid: only the user can delete it, in their
-	 * Bluesky settings. A session that's already gone counts as ended.
+	 * Bluesky settings. A session the PDS refuses to authenticate isn't
+	 * confirmed ended, so it's reported as nothing revoked.
 	 *
 	 * @since 1.0.0
 	 *
@@ -127,18 +128,16 @@ class BlueskyDriver implements NetworkDriver, RevokesAuth
 	 *
 	 * @throws RejectedException When the PDS refuses the call or can't be reached.
 	 *
-	 * @return bool True when the session was ended, false when the account has no session.
+	 * @return bool True when the PDS ended the session, false when there was none or its credentials were refused.
 	 */
 	public function revokeAuth( SocialAccount $account ): bool
 	{
 		$auth = $account->auth;
 
-		if ( ! $auth instanceof BlueskyAuthPayload || '' === $auth->refreshJwt || '' === $auth->pdsUrl ) {
+		if ( ! $auth instanceof BlueskyAuthPayload ) {
 			return false;
 		}
 
-		$this->auth->deleteSession( $auth );
-
-		return true;
+		return $this->auth->deleteSession( $auth );
 	}
 }

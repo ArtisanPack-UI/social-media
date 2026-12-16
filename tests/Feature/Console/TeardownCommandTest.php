@@ -6,10 +6,13 @@ use ArtisanPackUI\SocialMedia\Contracts\PublishingGate;
 use ArtisanPackUI\SocialMedia\Database\Tables;
 use ArtisanPackUI\SocialMedia\Facades\SocialMedia;
 use ArtisanPackUI\SocialMedia\Models\SocialAccount;
+use ArtisanPackUI\SocialMedia\Support\GateDecision;
 use ArtisanPackUI\SocialMedia\Testing\FakeFailure;
 use ArtisanPackUI\SocialMedia\Testing\FakeSocialNetwork;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\DatabaseMigrations;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Tests\Fixtures\Bluesky;
 use Tests\Fixtures\SwitchablePublishingGate;
@@ -121,7 +124,7 @@ it( 'says before asking that --skip-revoke revokes nothing', function (): void {
 } );
 
 it( 'reports a gate that closes part way', function (): void {
-	app()->instance( PublishingGate::class, new SwitchablePublishingGate( openChecks: 2 ) );
+	app()->instance( PublishingGate::class, new SwitchablePublishingGate( openChecks: 3 ) );
 	SocialAccount::factory()->count( 2 )->create();
 
 	$this->artisan( 'social-media:teardown', [ '--force' => true ] )
@@ -135,7 +138,8 @@ it( 'warns about access it could not revoke', function (): void {
 	SocialAccount::factory()->count( 2 )->create();
 
 	$this->artisan( 'social-media:teardown', [ '--force' => true ] )
-		->expectsOutputToContain( 'Skipped 2 accounts on a network with no revoke, such as Tumblr, or without a token. Their access may still be live' )
+		->expectsOutputToContain( 'Skipped 2 accounts with nothing the package could revoke' )
+		->expectsOutputToContain( 'Their access may still be live' )
 		->assertSuccessful();
 } );
 
@@ -162,5 +166,45 @@ it( 'tells the host to delete published migrations', function (): void {
 			->assertSuccessful();
 	} finally {
 		unlink( $file );
+	}
+} );
+
+it( 'keeps revocation off for the run when the gate was closed at the prompt', function (): void {
+	app()->instance( PublishingGate::class, new class implements PublishingGate {
+		public int $checks = 0;
+
+		public function check(): GateDecision
+		{
+			return 1 === ++$this->checks ? GateDecision::closed( 'This is a staging copy.' ) : GateDecision::open();
+		}
+	} );
+	SocialAccount::factory()->create();
+
+	$this->artisan( 'social-media:teardown' )
+		->expectsConfirmation( ( $this->asks )( 1, 'Publishing is paused, so credentials will not be revoked: This is a staging copy.' ), 'yes' )
+		->expectsOutputToContain( 'Publishing is paused, so no credentials were revoked: This is a staging copy.' )
+		->doesntExpectOutputToContain( 'Revoked credentials' )
+		->assertSuccessful();
+
+	$this->fake->assertNothingRevoked();
+} );
+
+it( 'reports the revocation before a drop that fails', function (): void {
+	$account = SocialAccount::factory()->create();
+	$post    = ArtisanPackUI\SocialMedia\Models\SocialPost::factory()->create();
+
+	Schema::create( 'host_post_links', function ( Blueprint $table ): void {
+		$table->id();
+		$table->foreignId( 'social_post_id' )->constrained( Tables::POSTS );
+	} );
+	DB::table( 'host_post_links' )->insert( [ 'social_post_id' => $post->getKey() ] );
+
+	$this->fake->failOn( FakeSocialNetwork::REVOKE_AUTH, FakeFailure::rejected( 'The instance is down.' ) );
+
+	try {
+		expect( fn () => Artisan::call( 'social-media:teardown', [ '--force' => true ] ) )->toThrow( Illuminate\Database\QueryException::class )
+			->and( Artisan::output() )->toContain( sprintf( 'Account %s could not be revoked: The instance is down.', $account->getKey() ) );
+	} finally {
+		Schema::dropIfExists( 'host_post_links' );
 	}
 } );

@@ -30,7 +30,8 @@ use Throwable;
  * before each network call.
  *
  * Accounts that share a credential key (Tumblr blogs from one login) share
- * one revoke. Each driver that implements RevokesAuth revokes with the app
+ * one revoke. An account whose credentials can't be decrypted doesn't speak
+ * for its key: a readable sibling still gets the revoke. Each driver that implements RevokesAuth revokes with the app
  * credentials stored in the account's payload, never host settings. A
  * failure, network or otherwise, is recorded and the next account is tried.
  * Accounts are never changed.
@@ -125,7 +126,7 @@ class AccountRevoker
 				break;
 			}
 
-			if ( '' !== $key ) {
+			if ( '' !== $key && ! ( self::SKIPPED === $outcome && RevocationReport::SKIPPED_UNREADABLE === $detail ) ) {
 				$byKey[ $key ] = [ $outcome, $detail ];
 			}
 

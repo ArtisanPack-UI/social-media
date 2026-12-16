@@ -64,6 +64,20 @@ it( 'reports one failed revoke for every account on its credential key', functio
 		->and( $this->fake->calls( FakeSocialNetwork::REVOKE_AUTH ) )->toHaveCount( 1 );
 } );
 
+it( 'still revokes a credential key through a readable sibling of an unreadable account', function (): void {
+	$unreadable = SocialAccount::factory()->create( [ 'auth' => new FakeAuthPayload( 'access-1', 'refresh', 'shared-grant' ) ] );
+	$readable   = SocialAccount::factory()->create( [ 'auth' => new FakeAuthPayload( 'access-2', 'refresh', 'shared-grant' ) ] );
+
+	DB::table( Tables::ACCOUNTS )->where( 'id', $unreadable->getKey() )->update( [ 'auth' => 'not-encrypted' ] );
+
+	$report = ( $this->revoker )()->revokeAll();
+
+	expect( $report->skipped )->toBe( [ $unreadable->getKey() => RevocationReport::SKIPPED_UNREADABLE ] )
+		->and( $report->revoked )->toBe( [ $readable->getKey() ] );
+
+	$this->fake->assertRevoked( $readable, 1 );
+} );
+
 it( 'records each account\'s network', function (): void {
 	$account = SocialAccount::factory()->create();
 

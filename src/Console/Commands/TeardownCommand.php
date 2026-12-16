@@ -36,6 +36,12 @@ use Illuminate\Support\Facades\Schema;
  * first whether credentials will be revoked. It warns about access it
  * couldn't revoke and about published migrations the host must delete.
  *
+ * The publishing gate is read once, before asking: when it's closed nothing
+ * is revoked for the whole run, even if it opens meanwhile. Revocation
+ * results are written before any table is dropped. Run it with queue
+ * workers stopped and the application in maintenance mode, so no reconnect
+ * saves credentials that would be dropped unrevoked.
+ *
  * @package    ArtisanPack_UI
  * @subpackage SocialMedia
  *
@@ -69,35 +75,49 @@ class TeardownCommand extends Command
 	 * @since 1.0.0
 	 *
 	 * @param  Teardown        $teardown  The teardown.
-	 * @param  PublishingGate  $gate      The publishing gate, to say before asking whether credentials will be revoked.
+	 * @param  PublishingGate  $gate      The publishing gate, read once: a gate closed now keeps revocation off for the whole run.
 	 *
 	 * @return int The exit code.
 	 */
 	public function handle( Teardown $teardown, PublishingGate $gate ): int
 	{
-		$revoke = ! $this->option( 'skip-revoke' );
+		$revoke     = ! $this->option( 'skip-revoke' );
+		$gateReason = null;
 
-		if ( ! $this->option( 'force' ) && ! $this->confirm( $this->confirmationQuestion( $revoke, $gate ) ) ) {
+		if ( $revoke ) {
+			$decision = $gate->check();
+
+			if ( ! $decision->isOpen() ) {
+				$revoke     = false;
+				$gateReason = (string) $decision->reason();
+			}
+		}
+
+		if ( ! $this->option( 'force' ) && ! $this->confirm( $this->confirmationQuestion( $revoke, $gateReason ) ) ) {
 			$this->components->warn( 'Teardown canceled.' );
 
 			return self::FAILURE;
 		}
 
-		$report = $teardown->run( $revoke );
-
-		if ( null !== $report->revocation ) {
-			$this->reportRevocation( $report->revocation );
+		if ( null !== $gateReason ) {
+			$this->components->warn( sprintf( 'Publishing is paused, so no credentials were revoked: %s', $gateReason ) );
 		}
 
-		$this->components->info( sprintf(
-			'Dropped %d tables and deleted %d migration records.',
-			count( $report->droppedTables ),
-			count( $report->forgottenMigrations ),
-		) );
+		$revocation = $revoke ? $teardown->revoke() : null;
 
-		if ( [] !== $report->publishedMigrations ) {
+		if ( null !== $revocation ) {
+			$this->reportRevocation( $revocation );
+		}
+
+		$dropped   = $teardown->dropTables();
+		$forgotten = $teardown->forgetMigrations();
+		$published = $teardown->publishedMigrations();
+
+		$this->components->info( sprintf( 'Dropped %d tables and deleted %d migration records.', count( $dropped ), count( $forgotten ) ) );
+
+		if ( [] !== $published ) {
 			$this->components->warn( 'Delete these published migrations before removing the package, or the next migrate will fail:' );
-			$this->components->bulletList( $report->publishedMigrations );
+			$this->components->bulletList( $published );
 		}
 
 		return self::SUCCESS;
@@ -108,12 +128,12 @@ class TeardownCommand extends Command
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param  bool            $revoke  Whether credentials are to be revoked.
-	 * @param  PublishingGate  $gate    The publishing gate.
+	 * @param  bool         $revoke      Whether credentials are to be revoked.
+	 * @param  string|null  $gateReason  The publishing gate's reason, when it's closed.
 	 *
 	 * @return string The question.
 	 */
-	protected function confirmationQuestion( bool $revoke, PublishingGate $gate ): string
+	protected function confirmationQuestion( bool $revoke, ?string $gateReason ): string
 	{
 		$question = 'This deletes every social account, post and metric the package stores.';
 		$accounts = Schema::hasTable( Tables::ACCOUNTS ) ? SocialAccount::query()->count() : 0;
@@ -122,12 +142,10 @@ class TeardownCommand extends Command
 			return $question . ' Continue?';
 		}
 
-		$decision = $gate->check();
-
 		$credentials = match ( true ) {
-			! $revoke               => 'Credentials will not be revoked (--skip-revoke).',
-			! $decision->isOpen()   => sprintf( 'Publishing is paused, so credentials will not be revoked: %s', (string) $decision->reason() ),
-			default                 => 'Credentials will be revoked on the networks that allow it, calling them now. Pass --skip-revoke on a copy of a production database.',
+			null !== $gateReason => sprintf( 'Publishing is paused, so credentials will not be revoked: %s', $gateReason ),
+			! $revoke            => 'Credentials will not be revoked (--skip-revoke).',
+			default              => 'Credentials will be revoked on the networks that allow it, calling them now. Pass --skip-revoke on a copy of a production database.',
 		};
 
 		return sprintf( '%s It holds %d accounts. %s Continue?', $question, $accounts, $credentials );
@@ -159,7 +177,7 @@ class TeardownCommand extends Command
 		}
 
 		$reasons = [
-			RevocationReport::SKIPPED_NOTHING_TO_REVOKE => 'on a network with no revoke, such as Tumblr, or without a token',
+			RevocationReport::SKIPPED_NOTHING_TO_REVOKE => 'with nothing the package could revoke (a network with no revoke such as Tumblr, no token, or a session the network refused)',
 			RevocationReport::SKIPPED_UNREADABLE        => 'whose credentials can\'t be decrypted',
 			RevocationReport::SKIPPED_UNKNOWN_NETWORK   => 'on a network that is no longer registered',
 		];
