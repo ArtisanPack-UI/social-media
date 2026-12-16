@@ -176,7 +176,7 @@ return [
 	|--------------------------------------------------------------------------
 	|
 	| grace_minutes:               how late a due post may still be sent before
-	|                              it becomes `missed`.
+	|                              it becomes `missed`. At least 1.
 	| stale_minutes:               how long a send may stay in flight before the
 	|                              reaper treats it as abandoned. At least 2: a
 	|                              send times out a minute before this.

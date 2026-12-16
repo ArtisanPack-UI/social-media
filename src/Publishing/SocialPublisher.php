@@ -391,7 +391,7 @@ class SocialPublisher
 	 *
 	 * @param  SocialPost  $post  The post.
 	 *
-	 * @return bool Whether `scheduled_at` plus the grace window is earlier than now.
+	 * @return bool Whether `scheduled_at` plus the grace window is earlier than now, to the second, as markMissedIfLate() compares it.
 	 */
 	public function isLate( SocialPost $post ): bool
 	{
@@ -399,7 +399,7 @@ class SocialPublisher
 			return false;
 		}
 
-		return $post->scheduled_at->addMinutes( $this->settings->graceMinutes() )->lessThan( $this->now() );
+		return $post->scheduled_at->addMinutes( $this->settings->graceMinutes() )->lessThan( $this->now()->startOfSecond() );
 	}
 
 	/**

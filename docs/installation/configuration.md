@@ -61,7 +61,7 @@ Accounts store the key in their `network` column, so don't rename a key once acc
 ],
 ```
 
-- `grace_minutes` is how late a scheduled post may still go out. A post the scheduler finds later than that becomes `missed` instead of being sent hours after its moment.
+- `grace_minutes` is how late a scheduled post may still go out. A post the scheduler finds later than that becomes `missed` instead of being sent hours after its moment. It's at least 1: a value of 0 is read as 1, because every post would otherwise be late by the time its job runs.
 - `max_attempts` and `backoff_seconds` set how often and how quickly a failed send is retried.
 - `max_rate_limit_wait_minutes` is the longest a target waits out a network's rate limit before it fails.
 - `stale_minutes` is how long a send may run before the reaper treats it as abandoned.

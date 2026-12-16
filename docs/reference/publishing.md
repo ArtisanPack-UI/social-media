@@ -114,7 +114,7 @@ These carry out the transitions the jobs and reaper need. Claims and other compa
 
 | Method | Returns | Description |
 |---|---|---|
-| `isLate( SocialPost $post )` | `bool` | Whether `scheduled_at` plus `grace_minutes` is earlier than now. |
+| `isLate( SocialPost $post )` | `bool` | Whether `scheduled_at` plus `grace_minutes` is earlier than now, compared to the second as `markMissedIfLate()` does. |
 | `markMissedIfLate( SocialPost $post )` | `bool` | Moves a late `scheduled` post to `missed` and fires `PostMissed`. `false` when it isn't late or isn't `scheduled`. |
 | `claim( SocialPost $post )` | `bool` | `scheduled` → `publishing`. The caller checks lateness and the gate first. |
 | `claimTarget( SocialPostTarget $target, bool $countAttempt = true )` | `bool` | `pending` → `publishing`: stamps `publishing_started_at`, clears `retry_at`, and counts an attempt unless `$countAttempt` is false. `false` when the post isn't `publishing` or `retry_at` is still ahead. |
@@ -142,7 +142,7 @@ Reads the `social-media.publishing` config, falling back to the default for a mi
 | Member | Returns | Description |
 |---|---|---|
 | `MIN_STALE_MINUTES` | `int` | `2`, the lowest `staleMinutes()` returns. |
-| `graceMinutes()` | `int` | How late a due post may still be sent. Default 60. |
+| `graceMinutes()` | `int` | How late a due post may still be sent. Default 60, at least 1. |
 | `staleMinutes()` | `int` | How long a send may stay in flight before the reaper treats it as abandoned. Default 15, at least 2. |
 | `sendTimeoutSeconds()` | `int` | The most seconds one `PublishToTarget` run may take: a minute less than `staleMinutes()`, and at least 60. It's the job's `$timeout`. |
 | `maxAttempts()` | `int` | Send attempts per target, per round of retries. Default 3, at least 1. |

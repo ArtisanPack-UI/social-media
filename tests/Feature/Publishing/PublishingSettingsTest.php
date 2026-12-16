@@ -79,3 +79,9 @@ it( 'keeps stale_minutes at 2 or more, so a send always times out before the rea
 	'two'  => [ 2, 2 ],
 	'five' => [ 5, 5 ],
 ] );
+
+it( 'reads a grace window of 0 as 1 minute', function (): void {
+	config( [ 'social-media.publishing.grace_minutes' => 0 ] );
+
+	expect( app( PublishingSettings::class )->graceMinutes() )->toBe( 1 );
+} );
