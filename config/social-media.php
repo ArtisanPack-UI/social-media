@@ -107,6 +107,27 @@ return [
 
 	/*
 	|--------------------------------------------------------------------------
+	| Templates
+	|--------------------------------------------------------------------------
+	|
+	| The templates SocialMedia::renderer() turns into a draft per network,
+	| when the call doesn't pass its own. {title}, {url}, {excerpt} and {site}
+	| are always available; {site} defaults to app.name. A placeholder with no
+	| value is left as written.
+	|
+	| default:  the template for every network.
+	| networks: templates for single networks, keyed by network key, such as
+	|           'bluesky' => '{title}' . PHP_EOL . PHP_EOL . '{url}'.
+	|
+	*/
+
+	'templates' => [
+		'default'  => '{title} {url}',
+		'networks' => [],
+	],
+
+	/*
+	|--------------------------------------------------------------------------
 	| Outbound HTTP
 	|--------------------------------------------------------------------------
 	|
