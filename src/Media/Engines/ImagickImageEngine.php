@@ -149,8 +149,11 @@ class ImagickImageEngine implements ImageEngine
 	/**
 	 * Pings an image before it's decoded, refusing the wrong format and decompression bombs.
 	 *
-	 * Pinging reads only the headers. ImageMagick picks a decoder from the
-	 * bytes, not the type that was checked, so a file whose bytes it reads as
+	 * The header's dimensions are checked with `getimagesize()` first, so the
+	 * limit holds whatever width and height limits the host's ImageMagick
+	 * policy sets. Pinging reads only the headers. ImageMagick picks a
+	 * decoder from the bytes, not the type that was checked, so a file whose
+	 * bytes it reads as
 	 * another format (a polyglot, or a delegate-backed format such as SVG or
 	 * PDF) is refused before any decoder runs. So is an image whose frames add
 	 * up to more than ImagePreparer::MAX_DECODE_FRAME_PIXELS, or one frame of
@@ -171,6 +174,12 @@ class ImagickImageEngine implements ImageEngine
 	 */
 	protected function probe( mixed $handle, string $path, string $mime ): void
 	{
+		$size = @getimagesize( $path );
+
+		if ( is_array( $size ) && $size[0] * $size[1] > ImagePreparer::MAX_DECODE_PIXELS ) {
+			throw new RuntimeException( sprintf( 'The image at %s is too large to decode.', basename( $path ) ) );
+		}
+
 		$probe = new Imagick();
 
 		try {
