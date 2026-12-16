@@ -72,6 +72,8 @@ class SocialMediaServiceProvider extends ServiceProvider
 		$this->app->bind( TxtResolver::class, SystemTxtResolver::class );
 		$this->app->bind( PublishingGate::class, fn ( Application $app ): PublishingGate => $this->makeGate( $app ) );
 		$this->app->alias( SocialMedia::class, 'social-media' );
+
+		$this->registerTranslations();
 	}
 
 	/**
@@ -104,7 +106,31 @@ class SocialMediaServiceProvider extends ServiceProvider
 			$this->publishesMigrations( [
 				$this->packagePath( 'database/migrations' ) => database_path( 'migrations' ),
 			], 'social-media-migrations' );
+
+			$this->publishes( [
+				$this->packagePath( 'lang' ) => $this->app->langPath( 'vendor/social-media' ),
+			], 'social-media-lang' );
 		}
+	}
+
+	/**
+	 * Loads the JSON translation catalogues.
+	 *
+	 * Published catalogues in `lang/vendor/social-media` load after the
+	 * package's own, so a host can override single strings.
+	 *
+	 * Runs from register(), not boot(): the translator reads a locale's JSON
+	 * lines once and caches them, so a provider that calls `__()` while it
+	 * boots ahead of this one would cache the locale without these strings.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return void
+	 */
+	protected function registerTranslations(): void
+	{
+		$this->loadJsonTranslationsFrom( $this->packagePath( 'lang' ) );
+		$this->loadJsonTranslationsFrom( $this->app->langPath( 'vendor/social-media' ) );
 	}
 
 	/**

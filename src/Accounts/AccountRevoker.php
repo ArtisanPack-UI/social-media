@@ -255,6 +255,6 @@ class AccountRevoker
 	{
 		report( $exception );
 
-		return [ self::FAILED, sprintf( 'Unexpected %s; see the application log.', $exception::class ) ];
+		return [ self::FAILED, __( 'Unexpected :exception; see the application log.', [ 'exception' => $exception::class ] ) ];
 	}
 }

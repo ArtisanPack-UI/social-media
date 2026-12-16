@@ -34,6 +34,6 @@ class UnknownNetworkException extends InvalidArgumentException
 	 */
 	public function __construct( public readonly string $network )
 	{
-		parent::__construct( sprintf( 'No social network driver is registered for [%s].', $network ) );
+		parent::__construct( __( 'No social network driver is registered for [:network].', [ 'network' => $network ] ) );
 	}
 }

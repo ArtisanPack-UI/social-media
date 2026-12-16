@@ -68,11 +68,11 @@ class PruneMetricsCommand extends Command
 		$accountMetrics = $pruner->pruneAccountMetrics();
 		$targetMetrics  = $pruner->pruneTargetMetrics();
 
-		$this->components->info( sprintf(
-			'Deleted %d follower snapshots and %d post metrics.',
-			$accountMetrics,
-			$targetMetrics,
-		) );
+		$this->components->info(
+			trans_choice( 'Deleted :count follower snapshot.|Deleted :count follower snapshots.', $accountMetrics )
+			. ' '
+			. trans_choice( 'Deleted :count post metric.|Deleted :count post metrics.', $targetMetrics ),
+		);
 
 		return self::SUCCESS;
 	}

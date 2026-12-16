@@ -105,22 +105,21 @@ class PublishDueCommand extends Command
 		} else {
 			$dispatched = 0;
 
-			$this->components->warn( sprintf( 'Publishing is paused: %s', (string) $gated->reason() ) );
+			$this->components->warn( __( 'Publishing is paused: :reason', [ 'reason' => (string) $gated->reason() ] ) );
 		}
 
 		RecordWorkerHeartbeat::dispatch();
 
 		$this->warnAboutRetryAfter( $status );
 
-		$this->components->info( sprintf(
-			'Dispatched %d due, %d missed; reaper requeued %d, failed %d, re-dispatched %d and rolled up %d.',
-			$dispatched,
-			$missed,
-			$reaped['requeued'],
-			$reaped['failed'],
-			$reaped['redispatched'],
-			$reaped['rolled_up'],
-		) );
+		$this->components->info( __( 'Dispatched :dispatched due, :missed missed; reaper requeued :requeued, failed :failed, re-dispatched :redispatched and rolled up :rolled_up.', [
+			'dispatched'   => $dispatched,
+			'missed'       => $missed,
+			'requeued'     => $reaped['requeued'],
+			'failed'       => $reaped['failed'],
+			'redispatched' => $reaped['redispatched'],
+			'rolled_up'    => $reaped['rolled_up'],
+		] ) );
 
 		return self::SUCCESS;
 	}
@@ -140,16 +139,16 @@ class PublishDueCommand extends Command
 			return;
 		}
 
-		$message = sprintf(
-			'The queue connection\'s retry_after (%d seconds) is shorter than a social media send can take. Set it to at least %d seconds in config/queue.php, or a long send is handed to a second worker and wastes an attempt.',
-			(int) $status->queueRetryAfter(),
-			$status->minimumRetryAfter(),
-		);
+		$replace = [
+			'current' => (int) $status->queueRetryAfter(),
+			'minimum' => $status->minimumRetryAfter(),
+		];
+		$warning = static fn ( ?string $locale = null ): string => __( 'The queue connection\'s retry_after (:current seconds) is shorter than a social media send can take. Set it to at least :minimum seconds in config/queue.php, or a long send is handed to a second worker and wastes an attempt.', $replace, $locale );
 
-		$this->components->warn( $message );
+		$this->components->warn( $warning() );
 
 		if ( PublishingStatus::cache()->add( static::RETRY_AFTER_WARNING_KEY, true, 3600 ) ) {
-			Log::warning( $message );
+			Log::warning( $warning( 'en' ) );
 		}
 	}
 
