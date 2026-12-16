@@ -74,6 +74,7 @@ When a target is sent, each image is resolved to a file and checked:
 - A JPEG with an EXIF rotation is re-encoded upright, so it shows the same way everywhere. Re-encoded files carry no metadata.
 - A file whose structure is damaged in a way the metadata remover can't read is re-encoded instead, which drops its metadata too. Only when neither Imagick nor GD can handle the type is such a file uploaded unchanged.
 - Types are never converted. An image in a type the network doesn't accept is `media_type_unsupported`, and one that can't be made small enough is `media_too_large`. The type is read from the file itself.
+- An image whose header declares more than 100 megapixels, or a GIF whose frames add up to more than 400 megapixels, is `media_too_large` before it's opened, whatever the network's limits. A small file can declare huge dimensions or thousands of frames (a decompression bomb), and decoding it would exhaust the worker's memory. GD also refuses a decode that would need more than 2 GiB when PHP has no memory limit (`memory_limit = -1`), and Imagick reads only the format the file was checked to be, so a file it would read as SVG, PDF or another format is refused.
 
 Imagick is used when it's installed and handles the type, otherwise GD. GD keeps only the first frame of an animated GIF, so animated GIFs over the limits need Imagick.
 

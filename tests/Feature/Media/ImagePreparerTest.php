@@ -542,3 +542,137 @@ it( 're-encodes a fitting JPEG whose segments it can\'t read, so its metadata st
 
 	unlink( $prepared->path );
 } );
+
+/**
+ * Builds an engine that records whether it was asked to open an image, and never decodes anything.
+ *
+ * @return ImageEngine The engine. Its `$opened` property counts the open() calls.
+ */
+function recordingEngine(): ImageEngine
+{
+	return new class () implements ImageEngine {
+		public int $opened = 0;
+
+		public function available(): bool
+		{
+			return true;
+		}
+
+		public function supports( string $mime ): bool
+		{
+			return true;
+		}
+
+		public function keepsAnimation(): bool
+		{
+			return true;
+		}
+
+		public function open( string $path, string $mime ): ArtisanPackUI\SocialMedia\Media\Engines\EditableImage
+		{
+			$this->opened++;
+
+			throw new RuntimeException( 'The test engine never decodes.' );
+		}
+	};
+}
+
+/**
+ * Writes a PNG that declares a size but holds almost no data.
+ *
+ * @param  int  $width   The declared width.
+ * @param  int  $height  The declared height.
+ *
+ * @return string The path.
+ */
+function pngHeaderFixture( int $width, int $height ): string
+{
+	$chunk = static fn ( string $type, string $data ): string => pack( 'N', strlen( $data ) ) . $type . $data . pack( 'N', crc32( $type . $data ) );
+
+	return fixturePath( "\x89PNG\r\n\x1a\n" . $chunk( 'IHDR', pack( 'NNCCCCC', $width, $height, 8, 2, 0, 0, 0 ) ) . $chunk( 'IDAT', (string) gzcompress( '' ) ) . $chunk( 'IEND', '' ) );
+}
+
+/**
+ * Writes a GIF whose canvas holds many tiny frames, with no graphic control extensions.
+ *
+ * @param  int  $width   The canvas width.
+ * @param  int  $height  The canvas height.
+ * @param  int  $frames  How many frames.
+ *
+ * @return string The path.
+ */
+function gifFramesFixture( int $width, int $height, int $frames ): string
+{
+	$frame = "\x2C" . pack( 'vvvv', 0, 0, 1, 1 ) . "\x00" . "\x02\x02\x44\x01\x00";
+
+	return fixturePath( 'GIF89a' . pack( 'vv', $width, $height ) . "\x80\x00\x00" . "\x00\x00\x00\xFF\xFF\xFF" . str_repeat( $frame, $frames ) . "\x3B" );
+}
+
+it( 'refuses to decode an image whose header declares more than MAX_DECODE_PIXELS', function (): void {
+	$engine = recordingEngine();
+	$path   = pngHeaderFixture( 50_000, 50_000 );
+
+	$violation = preparationViolation( fn () => ( new ImagePreparer( [ $engine ] ) )->prepare( resolvedFixture( $path ), limits( maxPixels: 1_000_000 ) ) );
+
+	expect( $violation->code )->toBe( Violation::MEDIA_TOO_LARGE )
+		->and( $engine->opened )->toBe( 0 );
+} );
+
+it( 'refuses to decode a GIF whose frames add up to more than MAX_DECODE_FRAME_PIXELS', function (): void {
+	$engine = recordingEngine();
+	$path   = gifFramesFixture( 1000, 1000, 500 );
+
+	expect( getimagesize( $path ) )->not->toBeFalse()
+		->and( filesize( $path ) )->toBeLessThan( 10_000 );
+
+	$violation = preparationViolation( fn () => ( new ImagePreparer( [ $engine ] ) )->prepare( resolvedFixture( $path ), limits( maxPixels: 10_000 ) ) );
+
+	expect( $violation->code )->toBe( Violation::MEDIA_TOO_LARGE )
+		->and( $engine->opened )->toBe( 0 );
+} );
+
+it( 'still decodes a GIF whose frames stay under the ceiling', function (): void {
+	$engine = recordingEngine();
+	$path   = gifFramesFixture( 1000, 1000, 300 );
+
+	preparationViolation( fn () => ( new ImagePreparer( [ $engine ] ) )->prepare( resolvedFixture( $path ), limits( maxPixels: 10_000 ) ) );
+
+	expect( $engine->opened )->toBe( 1 );
+} );
+
+it( 'refuses with GD a decode over the fixed cap when PHP has no memory limit', function (): void {
+	engineFor( 'gd' );
+
+	$path  = pngHeaderFixture( 50_000, 50_000 );
+	$limit = ini_get( 'memory_limit' );
+
+	ini_set( 'memory_limit', '-1' );
+
+	try {
+		expect( fn () => ( new GdImageEngine() )->open( $path, 'image/png' ) )->toThrow( RuntimeException::class, 'needs more memory than PHP has left' );
+	} finally {
+		ini_set( 'memory_limit', (string) $limit );
+	}
+} );
+
+it( 'refuses with Imagick an image too large to decode, before decoding it', function (): void {
+	engineFor( 'imagick' );
+
+	expect( fn () => ( new ImagickImageEngine() )->open( pngHeaderFixture( 50_000, 50_000 ), 'image/png' ) )->toThrow( RuntimeException::class, 'too large to decode' )
+		->and( fn () => ( new ImagickImageEngine() )->open( gifFramesFixture( 1000, 1000, 500 ), 'image/gif' ) )->toThrow( RuntimeException::class, 'too large to decode' );
+} );
+
+it( 'decodes with Imagick only the type that was checked', function (): void {
+	engineFor( 'imagick', 'image/jpeg' );
+
+	$png  = imageFixture( 20, 20 );
+	$jpeg = imageFixture( 20, 20, 'image/jpeg' );
+
+	expect( fn () => ( new ImagickImageEngine() )->open( $png, 'image/jpeg' ) )->toThrow( RuntimeException::class, 'is not a image/jpeg file' );
+
+	$image = ( new ImagickImageEngine() )->open( $jpeg, 'image/jpeg' );
+
+	expect( $image->width() )->toBe( 20 );
+
+	$image->close();
+} );

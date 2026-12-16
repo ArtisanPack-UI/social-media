@@ -60,6 +60,31 @@ class ImagePreparer
 	public const THUMBNAIL_MAX_BYTES = 1_000_000;
 
 	/**
+	 * The most pixels an image may declare before it's decoded: 100 megapixels, the largest any bundled network accepts.
+	 *
+	 * The ceiling holds whatever the network's limits are, so a small file
+	 * declaring huge dimensions (a decompression bomb) never reaches an image
+	 * library. Larger images are `media_too_large`.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var int
+	 */
+	public const MAX_DECODE_PIXELS = 100_000_000;
+
+	/**
+	 * The most pixels all of a GIF's frames may add up to before it's decoded: 400 megapixels.
+	 *
+	 * Opening an animated GIF expands every frame to the full canvas, so a
+	 * small file with thousands of frames is a decompression bomb too.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var int
+	 */
+	public const MAX_DECODE_FRAME_PIXELS = 400_000_000;
+
+	/**
 	 * The qualities tried for JPEG and WebP before the image is made smaller.
 	 *
 	 * @since 1.0.0
@@ -176,6 +201,10 @@ class ImagePreparer
 		$gif      = 'image/gif' === $mime;
 		$maxBytes = $gif && null !== $limits->gifMaxBytes ? min( $limits->maxBytes, $limits->gifMaxBytes ) : $limits->maxBytes;
 		$pixels   = $this->maxPixels( $limits, $gif );
+
+		if ( ! $this->safeToDecode( $path, $width, $height, $gif ) ) {
+			throw MediaPreparationException::make( Violation::MEDIA_TOO_LARGE, limit: $maxBytes, actual: $bytes );
+		}
 
 		$fits = $bytes <= $maxBytes && $this->fitScale( $width, $height, $pixels, $limits->maxDimension ) >= 1.0;
 
@@ -323,6 +352,131 @@ class ImagePreparer
 		@unlink( $output );
 
 		throw MediaPreparationException::make( Violation::MEDIA_TOO_LARGE, limit: $maxBytes, actual: $bytes );
+	}
+
+	/**
+	 * Checks an image's declared size against the absolute decode ceilings.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string  $path    The file.
+	 * @param  int     $width   The width its header declares.
+	 * @param  int     $height  The height its header declares.
+	 * @param  bool    $gif     Whether it's a GIF.
+	 *
+	 * @return bool Whether it's within MAX_DECODE_PIXELS and, for a GIF, MAX_DECODE_FRAME_PIXELS.
+	 */
+	protected function safeToDecode( string $path, int $width, int $height, bool $gif ): bool
+	{
+		if ( $width <= 0 || $height <= 0 || $width * $height > self::MAX_DECODE_PIXELS ) {
+			return false;
+		}
+
+		return ! $gif || $this->gifDecodePixels( $path, $width * $height ) <= self::MAX_DECODE_FRAME_PIXELS;
+	}
+
+	/**
+	 * Adds up the pixels decoding every frame of a GIF allocates.
+	 *
+	 * Walks the GIF's blocks without decoding them. Each frame counts as the
+	 * larger of its own size and the canvas, because opening an animation
+	 * expands every frame to the canvas. A frame larger than MAX_DECODE_PIXELS
+	 * makes the total exceed MAX_DECODE_FRAME_PIXELS. A file that ends early
+	 * counts the frames read so far.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string  $path    The GIF.
+	 * @param  int     $canvas  The canvas's pixels.
+	 *
+	 * @return int The pixels.
+	 */
+	protected function gifDecodePixels( string $path, int $canvas ): int
+	{
+		$handle = @fopen( $path, 'rb' );
+
+		if ( false === $handle ) {
+			return $canvas;
+		}
+
+		try {
+			$header = (string) fread( $handle, 13 );
+
+			if ( 13 !== strlen( $header ) ) {
+				return $canvas;
+			}
+
+			$flags = ord( $header[10] );
+
+			if ( 0 !== ( $flags & 0x80 ) ) {
+				fseek( $handle, 3 * ( 2 << ( $flags & 0x07 ) ), SEEK_CUR );
+			}
+
+			$total = 0;
+
+			while ( ! feof( $handle ) && $total <= self::MAX_DECODE_FRAME_PIXELS ) {
+				$block = fread( $handle, 1 );
+
+				if ( false === $block || '' === $block || "\x3B" === $block ) {
+					break;
+				}
+
+				if ( "\x21" === $block ) {
+					fread( $handle, 1 );
+					$this->skipSubBlocks( $handle );
+
+					continue;
+				}
+
+				if ( "\x2C" !== $block ) {
+					break;
+				}
+
+				$descriptor = (string) fread( $handle, 9 );
+
+				if ( 9 !== strlen( $descriptor ) ) {
+					break;
+				}
+
+				$size   = unpack( 'vleft/vtop/vwidth/vheight', $descriptor );
+				$frame  = $size['width'] * $size['height'];
+				$total += $frame > self::MAX_DECODE_PIXELS ? self::MAX_DECODE_FRAME_PIXELS + 1 : max( $frame, $canvas );
+				$flags  = ord( $descriptor[8] );
+
+				if ( 0 !== ( $flags & 0x80 ) ) {
+					fseek( $handle, 3 * ( 2 << ( $flags & 0x07 ) ), SEEK_CUR );
+				}
+
+				fread( $handle, 1 );
+				$this->skipSubBlocks( $handle );
+			}
+
+			return max( $total, $canvas );
+		} finally {
+			fclose( $handle );
+		}
+	}
+
+	/**
+	 * Skips a GIF's data sub-blocks, up to and including the terminator.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  resource  $handle  The open GIF, at the first sub-block.
+	 *
+	 * @return void
+	 */
+	protected function skipSubBlocks( mixed $handle ): void
+	{
+		while ( true ) {
+			$length = fread( $handle, 1 );
+
+			if ( false === $length || '' === $length || "\x00" === $length ) {
+				return;
+			}
+
+			fseek( $handle, ord( $length ), SEEK_CUR );
+		}
 	}
 
 	/**

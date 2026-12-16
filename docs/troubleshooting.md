@@ -48,6 +48,12 @@ meta_description: Symptoms, causes and fixes for scheduled posts that don't send
 
 **Fix:** Set the resolver class in config, or register the closure in a service provider's `boot()`. See [Media resolver](installation/media-resolver.md#register-it).
 
+## A large image is `media_too_large` even though the network accepts its size
+
+**Cause:** Before opening an image, the package refuses any whose header declares more than 100 megapixels, or a GIF whose frames add up to more than 400 megapixels, so a decompression bomb can't take a worker down. With `memory_limit = -1`, GD also refuses a decode that would need more than 2 GiB.
+
+**Fix:** Resize the image before attaching it. See [Adding images](usage/adding-images.md#how-images-are-prepared).
+
 ## An animated GIF is too large on a server without Imagick
 
 **Cause:** GD can only keep the first frame of a GIF, so the package can't shrink an animated GIF without Imagick and reports `media_too_large`.
