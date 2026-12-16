@@ -74,7 +74,7 @@ class RefreshAccountsCommand extends Command
 		$decision = $gate->check();
 
 		if ( ! $decision->isOpen() ) {
-			$this->components->warn( sprintf( 'Publishing is paused, so no credentials were checked: %s', (string) $decision->reason() ) );
+			$this->components->warn( __( 'Publishing is paused, so no credentials were checked: :reason', [ 'reason' => (string) $decision->reason() ] ) );
 
 			return self::SUCCESS;
 		}
@@ -96,7 +96,7 @@ class RefreshAccountsCommand extends Command
 				$queued++;
 			} );
 
-		$this->components->info( sprintf( 'Queued %d account checks.', $queued ) );
+		$this->components->info( trans_choice( 'Queued :count account check.|Queued :count account checks.', $queued ) );
 
 		return self::SUCCESS;
 	}

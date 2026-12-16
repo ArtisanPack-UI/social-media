@@ -22,7 +22,7 @@ uses( DatabaseMigrations::class );
 beforeEach( function (): void {
 	$this->fake     = SocialMedia::fake();
 	$this->question = 'This deletes every social account, post and metric the package stores. Continue?';
-	$this->asks     = fn ( int $accounts, string $credentials ): string => sprintf( 'This deletes every social account, post and metric the package stores. It holds %d accounts. %s Continue?', $accounts, $credentials );
+	$this->asks     = fn ( int $accounts, string $credentials ): string => sprintf( 'This deletes every social account, post and metric the package stores. It holds %d %s. %s Continue?', $accounts, 1 === $accounts ? 'account' : 'accounts', $credentials );
 } );
 
 it( 'revokes credentials and drops the tables with --force', function (): void {
@@ -30,7 +30,7 @@ it( 'revokes credentials and drops the tables with --force', function (): void {
 
 	$this->artisan( 'social-media:teardown', [ '--force' => true ] )
 		->expectsOutputToContain( 'Revoked credentials for 2 accounts.' )
-		->expectsOutputToContain( 'Dropped 6 tables and deleted 6 migration records.' )
+		->expectsOutputToContain( 'Dropped 6 tables. Deleted 6 migration records.' )
 		->assertSuccessful();
 
 	$this->fake->assertRevoked( times: 2 );
@@ -129,7 +129,7 @@ it( 'reports a gate that closes part way', function (): void {
 
 	$this->artisan( 'social-media:teardown', [ '--force' => true ] )
 		->expectsOutputToContain( 'Publishing is paused, so not all credentials were revoked: This is a staging copy.' )
-		->expectsOutputToContain( 'Revoked credentials for 1 accounts.' )
+		->expectsOutputToContain( 'Revoked credentials for 1 account.' )
 		->assertSuccessful();
 } );
 
@@ -207,4 +207,23 @@ it( 'reports the revocation before a drop that fails', function (): void {
 	} finally {
 		Schema::dropIfExists( 'host_post_links' );
 	}
+} );
+
+it( 'finishes revoking and dropping under a broken published override', function (): void {
+	SocialAccount::factory()->count( 2 )->create();
+
+	app()->setLocale( 'es' );
+	app( 'translator' )->setLoaded( [ '*' => [ '*' => [ 'es' => [
+		'Revoked credentials for :count account.|Revoked credentials for :count accounts.' => [ 'not', 'a', 'string' ],
+		'Dropped :count table.|Dropped :count tables.'                                     => [ 'not', 'a', 'string' ],
+	] ] ] ] );
+
+	$this->artisan( 'social-media:teardown', [ '--force' => true ] )
+		->expectsOutputToContain( 'Revoked credentials for 2 accounts.' )
+		->expectsOutputToContain( 'Dropped 6 tables.' )
+		->assertSuccessful();
+
+	$this->fake->assertRevoked( times: 2 );
+
+	expect( Schema::hasTable( Tables::ACCOUNTS ) )->toBeFalse();
 } );

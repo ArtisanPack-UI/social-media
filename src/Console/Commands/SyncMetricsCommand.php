@@ -94,7 +94,7 @@ class SyncMetricsCommand extends Command
 		$decision = $gate->check();
 
 		if ( ! $decision->isOpen() ) {
-			$this->components->warn( sprintf( 'Publishing is paused, so no metrics were synced: %s', (string) $decision->reason() ) );
+			$this->components->warn( __( 'Publishing is paused, so no metrics were synced: :reason', [ 'reason' => (string) $decision->reason() ] ) );
 
 			return self::SUCCESS;
 		}
@@ -120,7 +120,7 @@ class SyncMetricsCommand extends Command
 				$queued++;
 			} );
 
-		$this->components->info( sprintf( 'Queued metrics syncs for %d accounts.', $queued ) );
+		$this->components->info( trans_choice( 'Queued a metrics sync for :count account.|Queued metrics syncs for :count accounts.', $queued ) );
 
 		return self::SUCCESS;
 	}

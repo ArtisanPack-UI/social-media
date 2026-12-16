@@ -39,7 +39,7 @@ it( 'deletes metrics past their retention and reports the counts', function (): 
 	Http::preventStrayRequests();
 
 	$this->artisan( 'social-media:prune-metrics' )
-		->expectsOutputToContain( 'Deleted 2 follower snapshots and 1 post metrics.' )
+		->expectsOutputToContain( 'Deleted 2 follower snapshots. Deleted 1 post metric.' )
 		->assertSuccessful();
 
 	expect( SocialAccountMetric::query()->count() )->toBe( 1 )
@@ -50,7 +50,7 @@ it( 'deletes nothing more when run again the same day', function (): void {
 	$this->artisan( 'social-media:prune-metrics' )->assertSuccessful();
 
 	$this->artisan( 'social-media:prune-metrics' )
-		->expectsOutputToContain( 'Deleted 0 follower snapshots and 0 post metrics.' )
+		->expectsOutputToContain( 'Deleted 0 follower snapshots. Deleted 0 post metrics.' )
 		->assertSuccessful();
 } );
 
@@ -58,7 +58,7 @@ it( 'prunes while the publishing gate is closed', function (): void {
 	app()->instance( PublishingGate::class, new SwitchablePublishingGate( openChecks: 0 ) );
 
 	$this->artisan( 'social-media:prune-metrics' )
-		->expectsOutputToContain( 'Deleted 2 follower snapshots and 1 post metrics.' )
+		->expectsOutputToContain( 'Deleted 2 follower snapshots. Deleted 1 post metric.' )
 		->assertSuccessful();
 } );
 
@@ -69,7 +69,7 @@ it( 'keeps everything when both retentions are null', function (): void {
 	] );
 
 	$this->artisan( 'social-media:prune-metrics' )
-		->expectsOutputToContain( 'Deleted 0 follower snapshots and 0 post metrics.' )
+		->expectsOutputToContain( 'Deleted 0 follower snapshots. Deleted 0 post metrics.' )
 		->assertSuccessful();
 
 	expect( SocialAccountMetric::query()->count() )->toBe( 3 )

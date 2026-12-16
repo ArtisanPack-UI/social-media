@@ -13,6 +13,7 @@ declare( strict_types=1 );
 
 namespace ArtisanPackUI\SocialMedia\Networks\Exceptions;
 
+use ArtisanPackUI\SocialMedia\Support\Translations;
 use InvalidArgumentException;
 
 /**
@@ -34,6 +35,6 @@ class UnknownNetworkException extends InvalidArgumentException
 	 */
 	public function __construct( public readonly string $network )
 	{
-		parent::__construct( sprintf( 'No social network driver is registered for [%s].', $network ) );
+		parent::__construct( Translations::line( 'No social network driver is registered for [:network].', [ 'network' => $network ] ) );
 	}
 }
