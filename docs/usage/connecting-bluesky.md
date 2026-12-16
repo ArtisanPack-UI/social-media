@@ -80,6 +80,8 @@ class BlueskyConnectController extends Controller
 
 To show who the handle belongs to before asking for a password, call `$auth->resolveHandle( $handle )`. It returns a [`BlueskyIdentity`](../reference/networks.md#blueskyidentity) with the DID, the verified handle and the PDS URL.
 
+A handle is looked up in DNS (`_atproto` TXT record) first, then at `https://{handle}/.well-known/atproto-did`. The DNS lookup asks the nameservers in `/etc/resolv.conf` and gives up after `bluesky.dns_timeout` seconds (2 by default), so a nameserver that never answers can't hold up a connect form, health check or refresh job. On a server without `/etc/resolv.conf`, PHP's own lookup is used, which can't be timed out. To use another resolver, bind your own implementation of `ArtisanPackUI\SocialMedia\Networks\Bluesky\TxtResolver` in the container.
+
 ## What gets saved
 
 | Attribute | Value |

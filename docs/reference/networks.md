@@ -392,6 +392,24 @@ The `bluesky` counting rule, implementing [`TextCounter`](network-contracts.md):
 | `shorten( string $text )` | `string` | The text with every link shortened. |
 | `shortUrl( string $url )` | `string` | One URL shortened. Anything that isn't an http(s) URL comes back unchanged. |
 
+### TxtResolver
+
+`ArtisanPackUI\SocialMedia\Networks\Bluesky\TxtResolver`
+
+The interface handle resolution uses to read a handle's `_atproto` DNS TXT records. The package binds an implementation that asks the nameservers in `/etc/resolv.conf` over UDP and gives up after `bluesky.dns_timeout` seconds. Bind your own to use another resolver, such as DNS over HTTPS. A lookup should return quickly: a slow one holds up connect forms, health checks and refresh jobs.
+
+```php
+use ArtisanPackUI\SocialMedia\Networks\Bluesky\TxtResolver;
+
+$this->app->bind( TxtResolver::class, MyTxtResolver::class );
+```
+
+**Since:** 1.0.0
+
+| Method | Returns | Description |
+|---|---|---|
+| `lookup( string $name )` | `list<string>` | The TXT records' text for `$name`, such as `_atproto.alice.example.com`, with a record's split strings joined. Empty when there are none or the lookup fails. |
+
 ## Tumblr
 
 ### TumblrAuth

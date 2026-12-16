@@ -6,6 +6,7 @@ use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyAuth;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyAuthPayload;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyIdentityResolver;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyJwt;
+use ArtisanPackUI\SocialMedia\Networks\Bluesky\SystemTxtResolver;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\TxtResolver;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\AuthenticationException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\NetworkException;
@@ -62,6 +63,28 @@ describe( 'resolving handles', function (): void {
 		] );
 
 		expect( ( $this->auth )()->resolveHandle( Bluesky::HANDLE )->did )->toBe( Bluesky::DID );
+	} );
+
+	it( 'falls back to the well-known URL within the DNS budget when the nameserver never answers', function (): void {
+		$server = stream_socket_server( 'udp://127.0.0.1:0', $code, $message, STREAM_SERVER_BIND );
+
+		config( [ 'social-media.bluesky.dns_timeout' => 0.3 ] );
+
+		$this->app->instance( TxtResolver::class, new SystemTxtResolver( [ 'udp://' . stream_socket_get_name( $server, false ) ] ) );
+
+		Http::fake( [
+			'alice.example.com/.well-known/atproto-did' => Http::response( Bluesky::DID . "\n" ),
+			'plc.directory/*'                           => Http::response( Bluesky::didDocument() ),
+		] );
+
+		$started  = microtime( true );
+		$identity = ( $this->auth )()->resolveHandle( Bluesky::HANDLE );
+		$elapsed  = microtime( true ) - $started;
+
+		fclose( $server );
+
+		expect( $identity->did )->toBe( Bluesky::DID )
+			->and( $elapsed )->toBeLessThan( 1.5 );
 	} );
 
 	it( 'resolves a did:web document from its host', function (): void {

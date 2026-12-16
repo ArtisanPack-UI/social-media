@@ -17,6 +17,7 @@ The package works with its defaults. This page covers the settings you're most l
 | `SOCIAL_CACHE_STORE` | `cache_store` | The application's default store |
 | `SOCIAL_HTTP_ALLOW_PRIVATE_HOSTS` | `http.allow_private_hosts` | `false` |
 | `SOCIAL_BLUESKY_PLC_URL` | `bluesky.plc_url` | `https://plc.directory` |
+| `SOCIAL_BLUESKY_DNS_TIMEOUT` | `bluesky.dns_timeout` | `2` |
 
 ```env
 SOCIAL_QUEUE_CONNECTION=redis

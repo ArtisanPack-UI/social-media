@@ -161,13 +161,17 @@ return [
 	| Bluesky
 	|--------------------------------------------------------------------------
 	|
-	| plc_url: the PLC directory that `did:plc` documents are read from, to
-	|          find an account's PDS. Requests to it go through SafeHttp.
+	| plc_url:     the PLC directory that `did:plc` documents are read from, to
+	|              find an account's PDS. Requests to it go through SafeHttp.
+	| dns_timeout: seconds a handle's `_atproto` DNS TXT lookup may take, across
+	|              all nameservers, before it falls back to the HTTPS
+	|              well-known URL.
 	|
 	*/
 
 	'bluesky' => [
-		'plc_url' => env( 'SOCIAL_BLUESKY_PLC_URL', 'https://plc.directory' ),
+		'plc_url'     => env( 'SOCIAL_BLUESKY_PLC_URL', 'https://plc.directory' ),
+		'dns_timeout' => env( 'SOCIAL_BLUESKY_DNS_TIMEOUT', 2 ),
 	],
 
 	/*

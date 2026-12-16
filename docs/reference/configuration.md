@@ -77,6 +77,7 @@ These apply to requests made through `SafeHttp`: those to hosts an admin types i
 | Key | Default | Description |
 |---|---|---|
 | `bluesky.plc_url` | `'https://plc.directory'` (env `SOCIAL_BLUESKY_PLC_URL`) | The PLC directory `did:plc` documents are read from, to find an account's PDS. Requests to it go through `SafeHttp`. |
+| `bluesky.dns_timeout` | `2` (env `SOCIAL_BLUESKY_DNS_TIMEOUT`) | Seconds a handle's `_atproto` DNS TXT lookup may take, across all the nameservers in `/etc/resolv.conf`, before handle resolution falls back to the HTTPS well-known URL. Without a readable `/etc/resolv.conf`, the lookup uses PHP's `dns_get_record()`, which can't be timed out. |
 
 ## Publishing
 
