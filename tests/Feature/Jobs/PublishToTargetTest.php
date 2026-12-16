@@ -1069,3 +1069,39 @@ it( 'sends a whole thread in one run while it is well inside the timeout', funct
 	expect( runTarget( publishingTarget( [ 'One', 'Two', 'Three' ] ) )->status )->toBe( TargetStatus::Published );
 	Bus::assertNotDispatched( PublishToTarget::class );
 } );
+
+it( 'queues a fresh job for when the retry is due when a delayed job arrives early', function (): void {
+	$target = forceStatus( publishingTarget(), TargetStatus::Pending, [ 'retry_at' => CarbonImmutable::now( 'UTC' )->addSeconds( 30 ) ] );
+
+	( new PublishToTarget( $target, countAttempt: false ) )->handle( app( TargetSender::class ) );
+
+	expect( $target->fresh() )->status->toBe( TargetStatus::Pending )->attempts->toBe( 0 );
+	$this->fake->assertNothingPosted();
+	Bus::assertDispatched( PublishToTarget::class, fn ( PublishToTarget $job ): bool => $job->target->is( $target )
+		&& false === $job->countAttempt
+		&& CarbonImmutable::now( 'UTC' )->diffInSeconds( $job->delay ) >= 30 );
+} );
+
+it( 'caps a retry\'s queue delay at 15 minutes on SQS', function (): void {
+	config( [
+		'queue.connections.sqs'          => [ 'driver' => 'sqs' ],
+		'social-media.queue.connection'  => 'sqs',
+	] );
+
+	$target = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::rateLimited( retryAfter: 40 * 60 ) );
+
+	$target = runTarget( $target );
+
+	expect( $target->status )->toBe( TargetStatus::Pending )
+		->and( $target->retry_at->toIso8601String() )->toBe( '2026-12-14T12:40:00+00:00' );
+	Bus::assertDispatched( PublishToTarget::class, fn ( PublishToTarget $job ): bool => CarbonImmutable::now( 'UTC' )->diffInSeconds( $job->delay ) <= 900 );
+	Bus::assertNotDispatched( PublishToTarget::class, fn ( PublishToTarget $job ): bool => CarbonImmutable::now( 'UTC' )->diffInSeconds( $job->delay ) > 900 );
+
+	CarbonImmutable::setTestNow( CarbonImmutable::now( 'UTC' )->addSeconds( 900 ) );
+	( new PublishToTarget( $target, countAttempt: false ) )->handle( app( TargetSender::class ) );
+
+	expect( $target->fresh()->status )->toBe( TargetStatus::Pending );
+	Bus::assertDispatchedTimes( PublishToTarget::class, 2 );
+	$this->fake->assertPosted( 'Hello world', 0 );
+} );

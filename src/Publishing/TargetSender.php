@@ -91,6 +91,15 @@ class TargetSender
 	protected const HANDOFF_MARGIN_SECONDS = 120;
 
 	/**
+	 * The longest delay an SQS queue accepts, in seconds.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var int
+	 */
+	protected const SQS_MAX_DELAY_SECONDS = 900;
+
+	/**
 	 * Creates the sender.
 	 *
 	 * @since 1.0.0
@@ -115,9 +124,12 @@ class TargetSender
 	/**
 	 * Validates, claims and sends a `pending` target.
 	 *
-	 * Does nothing when the target isn't `pending`, its post isn't
-	 * `publishing`, or its `retry_at` is still ahead, as happens when a
-	 * duplicate job arrives late or early.
+	 * Does nothing when the target isn't `pending` or its post isn't
+	 * `publishing`, as happens when a duplicate job arrives late. A job that
+	 * arrives before the target's `retry_at`, because a worker's clock runs
+	 * ahead or the queue capped the delay, queues a fresh job for when the
+	 * retry is due instead of being consumed. It isn't released, because a
+	 * released job counts towards the worker's `--tries`.
 	 *
 	 * @since 1.0.0
 	 *
@@ -137,6 +149,10 @@ class TargetSender
 		}
 
 		if ( null !== $target->retry_at && $target->retry_at->greaterThan( CarbonImmutable::now( 'UTC' ) ) ) {
+			if ( $this->canDefer() ) {
+				Bus::dispatch( ( new PublishToTarget( $target, $countAttempt ) )->delay( $this->queueDelay( $target->retry_at ) )->afterCommit() );
+			}
+
 			return;
 		}
 
@@ -800,7 +816,37 @@ class TargetSender
 
 		$this->publisher->requeueTarget( $target, $retryAt );
 
-		Bus::dispatch( ( new PublishToTarget( $target, $countAttempt ) )->delay( $delay )->afterCommit() );
+		Bus::dispatch( ( new PublishToTarget( $target, $countAttempt ) )->delay( $this->queueDelay( $delay ) )->afterCommit() );
+	}
+
+	/**
+	 * Gets the delay to queue a retry with: when it's due, capped at 15 minutes on SQS.
+	 *
+	 * SQS refuses a delay over 900 seconds. A job that arrives before the
+	 * retry is due queues itself again (see send()), so a longer wait is
+	 * covered in steps.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  DateTimeInterface|int  $delay  When the retry is due, or the seconds to wait.
+	 *
+	 * @return DateTimeInterface|int The delay for the queue.
+	 */
+	protected function queueDelay( DateTimeInterface|int $delay ): DateTimeInterface|int
+	{
+		$connection = config( 'social-media.queue.connection' ) ?? config( 'queue.default' );
+
+		if ( 'sqs' !== config( 'queue.connections.' . $connection . '.driver' ) ) {
+			return $delay;
+		}
+
+		if ( is_int( $delay ) ) {
+			return min( $delay, static::SQS_MAX_DELAY_SECONDS );
+		}
+
+		$latest = CarbonImmutable::now( 'UTC' )->addSeconds( static::SQS_MAX_DELAY_SECONDS );
+
+		return $latest->lessThan( $delay ) ? $latest : $delay;
 	}
 
 	/**
