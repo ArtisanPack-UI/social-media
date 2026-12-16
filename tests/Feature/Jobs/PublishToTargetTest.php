@@ -23,6 +23,7 @@ use ArtisanPackUI\SocialMedia\Networks\Data\PublishedPost;
 use ArtisanPackUI\SocialMedia\Publishing\TargetSender;
 use ArtisanPackUI\SocialMedia\Testing\FakeAuthPayload;
 use ArtisanPackUI\SocialMedia\Testing\FakeFailure;
+use ArtisanPackUI\SocialMedia\Testing\FakePost;
 use ArtisanPackUI\SocialMedia\Testing\FakeSocialNetwork;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -403,6 +404,57 @@ it( 'keeps the may-have-posted warning when the gate closes before a re-send', f
 		->status->toBe( TargetStatus::Failed )
 		->error_kind->toBe( TargetErrorKind::Ambiguous )
 		->error->toBe( TargetSender::mayHavePostedMessage() . ' Publishing is paused: Staging.' );
+} );
+
+it( 'keeps the may-have-posted warning when a target in doubt is skipped', function (): void {
+	Event::fake( [ TargetSkipped::class ] );
+
+	$target = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::ambiguous( landed: true ) );
+
+	expect( runTarget( $target )->status )->toBe( TargetStatus::Pending );
+
+	forceStatus( $target->account, AccountStatus::Disconnected );
+
+	$target = runTarget( $target );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Skipped )
+		->error_kind->toBe( TargetErrorKind::Ambiguous )
+		->error->toBe( TargetSender::mayHavePostedMessage() . ' The account is disconnected.' );
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Publishing ] );
+	Event::assertDispatched( TargetSkipped::class );
+} );
+
+it( 'checks a re-send\'s idempotency coverage at the end of the send window', function (): void {
+	$this->fake->withIdempotency( IdempotencyGuarantee::forSeconds( 3600 ) );
+	$timeout = SocialMedia::publisher()->settings()->sendTimeoutSeconds();
+
+	$late = publishingTarget( 'Late' );
+	$this->fake->failSegment( 0, FakeFailure::ambiguous( landed: true ) );
+	runTarget( $late );
+
+	$firstAttempt = $late->segments()->firstOrFail()->first_attempted_at;
+	CarbonImmutable::setTestNow( $firstAttempt->addSeconds( 3600 - $timeout + 1 ) );
+	forceStatus( $late->fresh(), TargetStatus::Pending, [ 'retry_at' => null ] );
+
+	expect( runTarget( $late ) )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Ambiguous );
+	expect( $this->fake->attempts( $late->segments()->firstOrFail()->idempotency_key ) )->toBe( 1 );
+
+	CarbonImmutable::setTestNow( CarbonImmutable::parse( '2026-12-14 12:00:00', 'UTC' ) );
+
+	$early = publishingTarget( 'Early' );
+	$this->fake->failSegment( 0, FakeFailure::ambiguous( landed: true ) );
+	runTarget( $early );
+
+	CarbonImmutable::setTestNow( $early->segments()->firstOrFail()->first_attempted_at->addSeconds( 60 ) );
+	forceStatus( $early->fresh(), TargetStatus::Pending, [ 'retry_at' => null ] );
+
+	expect( runTarget( $early )->status )->toBe( TargetStatus::Published );
+	expect( $this->fake->attempts( $early->segments()->firstOrFail()->idempotency_key ) )->toBe( 2 );
+	$this->fake->assertNotDoublePosted();
 } );
 
 it( 'reports a fresh refusal as rejected', function (): void {
@@ -989,4 +1041,83 @@ it( 'completes a claimed retry that finds every segment already published', func
 		->and( $target->post->fresh()->status )->toBe( PostStatus::Published );
 
 	$this->fake->assertNothingPosted();
+} );
+
+it( 'hands the rest of a long thread to a fresh job before the run times out, without counting an attempt', function (): void {
+	config( [ 'social-media.publishing.stale_minutes' => 3 ] );
+	Event::listen( SegmentPublished::class, function (): void {
+		CarbonImmutable::setTestNow( CarbonImmutable::now( 'UTC' )->addSeconds( 5 ) );
+	} );
+
+	$target = runTarget( publishingTarget( [ 'One', 'Two', 'Three' ] ) );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Pending )
+		->attempts->toBe( 1 )
+		->publishing_started_at->toBeNull();
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Published, SegmentStatus::Pending, SegmentStatus::Pending ] );
+	Bus::assertDispatchedTimes( PublishToTarget::class, 1 );
+	Bus::assertDispatched( PublishToTarget::class, fn ( PublishToTarget $job ): bool => $job->target->is( $target ) && false === $job->countAttempt );
+
+	$target = runTarget( $target, countAttempt: false );
+
+	expect( $target->attempts )->toBe( 1 );
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Published, SegmentStatus::Published, SegmentStatus::Pending ] );
+	$this->fake->assertNotDoublePosted();
+} );
+
+it( 'sends a whole thread in one run while it is well inside the timeout', function (): void {
+	expect( runTarget( publishingTarget( [ 'One', 'Two', 'Three' ] ) )->status )->toBe( TargetStatus::Published );
+	Bus::assertNotDispatched( PublishToTarget::class );
+} );
+
+it( 'queues a fresh job for when the retry is due when a delayed job arrives early', function (): void {
+	$target = forceStatus( publishingTarget(), TargetStatus::Pending, [ 'retry_at' => CarbonImmutable::now( 'UTC' )->addSeconds( 30 ) ] );
+
+	( new PublishToTarget( $target, countAttempt: false ) )->handle( app( TargetSender::class ) );
+
+	expect( $target->fresh() )->status->toBe( TargetStatus::Pending )->attempts->toBe( 0 );
+	$this->fake->assertNothingPosted();
+	Bus::assertDispatched( PublishToTarget::class, fn ( PublishToTarget $job ): bool => $job->target->is( $target )
+		&& false === $job->countAttempt
+		&& CarbonImmutable::now( 'UTC' )->diffInSeconds( $job->delay ) >= 30 );
+} );
+
+it( 'caps a retry\'s queue delay at 15 minutes on SQS', function (): void {
+	config( [
+		'queue.connections.sqs'          => [ 'driver' => 'sqs' ],
+		'social-media.queue.connection'  => 'sqs',
+	] );
+
+	$target = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::rateLimited( retryAfter: 40 * 60 ) );
+
+	$target = runTarget( $target );
+
+	expect( $target->status )->toBe( TargetStatus::Pending )
+		->and( $target->retry_at->toIso8601String() )->toBe( '2026-12-14T12:40:00+00:00' );
+	Bus::assertDispatched( PublishToTarget::class, fn ( PublishToTarget $job ): bool => CarbonImmutable::now( 'UTC' )->diffInSeconds( $job->delay ) <= 900 );
+	Bus::assertNotDispatched( PublishToTarget::class, fn ( PublishToTarget $job ): bool => CarbonImmutable::now( 'UTC' )->diffInSeconds( $job->delay ) > 900 );
+
+	CarbonImmutable::setTestNow( CarbonImmutable::now( 'UTC' )->addSeconds( 900 ) );
+	( new PublishToTarget( $target, countAttempt: false ) )->handle( app( TargetSender::class ) );
+
+	expect( $target->fresh()->status )->toBe( TargetStatus::Pending );
+	Bus::assertDispatchedTimes( PublishToTarget::class, 2 );
+	$this->fake->assertPosted( 'Hello world', 0 );
+} );
+
+it( 'sends the post\'s language with every segment', function (): void {
+	$target = publishingTarget( [ 'Uno', 'Dos' ] );
+	forceStatus( $target->post, PostStatus::Publishing, [ 'language' => 'es' ] );
+
+	runTarget( $target );
+
+	expect( array_map( fn ( FakePost $post ): ?string => $post->language(), $this->fake->posts() ) )->toBe( [ 'es', 'es' ] );
+} );
+
+it( 'sends no language when the post has none', function (): void {
+	runTarget( publishingTarget() );
+
+	$this->fake->assertPosted( fn ( FakePost $post ): bool => null === $post->language(), 1 );
 } );

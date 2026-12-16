@@ -13,6 +13,8 @@ declare( strict_types=1 );
 
 namespace ArtisanPackUI\SocialMedia\Networks\Bluesky;
 
+use SensitiveParameter;
+
 /**
  * Reads claims from a session JWT, without verifying it.
  *
@@ -47,7 +49,7 @@ final class BlueskyJwt
 	 *
 	 * @return array<array-key, mixed> The claims, or an empty array when the token can't be read.
 	 */
-	public static function claims( string $jwt ): array
+	public static function claims( #[SensitiveParameter] string $jwt ): array
 	{
 		$parts = explode( '.', $jwt );
 
@@ -70,7 +72,7 @@ final class BlueskyJwt
 	 *
 	 * @return int|null The expiry, as a Unix timestamp, or null when there's none.
 	 */
-	public static function expiry( string $jwt ): ?int
+	public static function expiry( #[SensitiveParameter] string $jwt ): ?int
 	{
 		$exp = self::claims( $jwt )['exp'] ?? null;
 
@@ -86,7 +88,7 @@ final class BlueskyJwt
 	 *
 	 * @return string|null The scope, such as `com.atproto.appPass`.
 	 */
-	public static function scope( string $jwt ): ?string
+	public static function scope( #[SensitiveParameter] string $jwt ): ?string
 	{
 		$scope = self::claims( $jwt )['scope'] ?? null;
 

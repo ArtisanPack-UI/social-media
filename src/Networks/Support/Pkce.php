@@ -13,6 +13,8 @@ declare( strict_types=1 );
 
 namespace ArtisanPackUI\SocialMedia\Networks\Support;
 
+use SensitiveParameter;
+
 /**
  * Generates OAuth PKCE pairs (RFC 7636) with the S256 method.
  *
@@ -55,7 +57,7 @@ final class Pkce
 	 *
 	 * @return string The base64url-encoded SHA-256 of the verifier, without padding.
 	 */
-	public static function challenge( string $verifier ): string
+	public static function challenge( #[SensitiveParameter] string $verifier ): string
 	{
 		return self::base64Url( hash( 'sha256', $verifier, true ) );
 	}

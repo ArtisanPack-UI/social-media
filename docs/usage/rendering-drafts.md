@@ -158,4 +158,6 @@ return response()->json( [
 
 Bytes that aren't valid UTF-8 are replaced with U+FFFD in the array, so a draft blocked by `invalid_encoding` still encodes. The object's properties keep the raw text.
 
+> **Note:** A draft's `text` and `sent_text` are plain text built from your variables, which often come from users or another system. Show them with `x-text` or `textContent`, or bind them to a `<textarea>`, never with `x-html` or `innerHTML`. In Blade, print them with `{{ }}`, never `{!! !!}`. The same goes for every string the package returns, including violation messages.
+
 Every renderer method is listed in the [rendering and media reference](../reference/rendering-and-media.md#postrenderer).

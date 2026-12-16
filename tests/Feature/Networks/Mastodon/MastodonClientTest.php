@@ -131,6 +131,23 @@ describe( 'publishing', function (): void {
 			&& [ 'status' => 'Hello fediverse' ] === $request->data() );
 	} );
 
+	it( 'drops a non-http status url and falls back to an http uri', function (): void {
+		Http::fake( [ 'mastodon.example/api/v1/statuses' => Http::response( [ 'id' => '1', 'url' => 'javascript:alert(1)', 'uri' => 'https://mastodon.example/users/a/statuses/1' ] ) ] );
+
+		$published = ( $this->client )()->publish( new PublishRequest( 'key-1', 'Hi' ) );
+
+		expect( $published->reference->url )->toBe( 'https://mastodon.example/users/a/statuses/1' );
+	} );
+
+	it( 'leaves the post url empty when neither the status url nor uri is http', function (): void {
+		Http::fake( [ 'mastodon.example/api/v1/statuses' => Http::response( [ 'id' => '1', 'url' => 'javascript:alert(1)', 'uri' => 'tag:mastodon.example,2026:objectId=1' ] ) ] );
+
+		$published = ( $this->client )()->publish( new PublishRequest( 'key-1', 'Hi' ) );
+
+		expect( $published->reference->id )->toBe( '1' )
+			->and( $published->reference->url )->toBeNull();
+	} );
+
 	it( 'replies to the parent status in a thread', function (): void {
 		Http::fake( [ 'mastodon.example/api/v1/statuses' => Http::response( mastodonStatus( '113' ) ) ] );
 
@@ -427,6 +444,20 @@ describe( 'error mapping', function (): void {
 		Http::assertNothingSent();
 	} );
 
+	it( 'retries a post when the instance host does not resolve', function (): void {
+		Http::fake();
+
+		$account   = ( $this->account )( [ 'external_id' => '1@flaky.example' ], new MastodonAuthPayload( 'https://flaky.example', '1', 'c', 's', 't' ) );
+		$exception = ( $this->failure )( fn () => ( $this->client )( $account )->publish( new PublishRequest( 'key-1', 'Hi' ) ) );
+
+		expect( $exception )->toBeInstanceOf( RejectedException::class )
+			->and( $exception )->not->toBeInstanceOf( AmbiguousException::class )
+			->and( $exception->retryable )->toBeTrue()
+			->and( $exception->context['reason'] )->toBe( UnsafeRequestException::UNRESOLVABLE_HOST );
+
+		Http::assertNothingSent();
+	} );
+
 	it( 'refuses an account without usable credentials as an authentication failure', function (): void {
 		Http::fake();
 
@@ -517,6 +548,43 @@ describe( 'other operations', function (): void {
 		expect( $metrics['1']->likes )->toBe( 4 );
 	} );
 
+	it( 'keeps batching after a chunk whose statuses are all gone', function (): void {
+		$size = MastodonClient::METRICS_BATCH_SIZE;
+
+		Http::fake( function ( Request $request ) use ( $size ) {
+			if ( 'id[]=' . ( $size + 1 ) === urldecode( (string) parse_url( $request->url(), PHP_URL_QUERY ) ) ) {
+				return Http::response( [ mastodonStatus( (string) ( $size + 1 ), [ 'favourites_count' => 7 ] ) ] );
+			}
+
+			return str_contains( $request->url(), '?' ) ? Http::response( [] ) : Http::response( [ 'error' => 'Record not found' ], 404 );
+		} );
+
+		$posts   = array_map( fn ( int $id ): PostReference => new PostReference( (string) $id ), range( 1, $size + 1 ) );
+		$metrics = ( $this->client )()->fetchPostMetrics( $posts );
+
+		expect( array_map( 'strval', array_keys( $metrics ) ) )->toBe( [ (string) ( $size + 1 ) ] )
+			->and( $metrics[ $size + 1 ]->likes )->toBe( 7 );
+
+		Http::assertSent( fn ( Request $request ): bool => 'id[]=' . ( $size + 1 ) === urldecode( (string) parse_url( $request->url(), PHP_URL_QUERY ) ) );
+		Http::assertSentCount( 1 + $size + 1 );
+	} );
+
+	it( 'stops batching once one-by-one reads find statuses an empty batch left out', function (): void {
+		$size = MastodonClient::METRICS_BATCH_SIZE;
+
+		Http::fake( function ( Request $request ) {
+			return str_contains( $request->url(), '?' ) ? Http::response( [] ) : Http::response( mastodonStatus( basename( $request->url() ) ) );
+		} );
+
+		$posts   = array_map( fn ( int $id ): PostReference => new PostReference( (string) $id ), range( 1, $size + 1 ) );
+		$metrics = ( $this->client )()->fetchPostMetrics( $posts );
+
+		expect( $metrics )->toHaveCount( $size + 1 );
+
+		Http::assertSentCount( 1 + $size + 1 );
+		Http::assertNotSent( fn ( Request $request ): bool => str_contains( urldecode( $request->url() ), 'id[]=' . ( $size + 1 ) ) );
+	} );
+
 	it( 'falls back to one call per status on servers before 4.3', function (): void {
 		Http::fake( [
 			'mastodon.example/api/v1/statuses?*' => Http::response( [ 'error' => 'Record not found' ], 404 ),
@@ -552,6 +620,21 @@ describe( 'other operations', function (): void {
 			->and( $profile->avatarUrl )->toBe( 'https://files.example/a.png' )
 			->and( $profile->profileUrl )->toBe( 'https://mastodon.example/@jacob' )
 			->and( $profile->metadata )->toBe( [ 'instance_limits' => [ 'max_characters' => 1000 ] ] );
+	} );
+
+	it( 'builds the verified handle from the instance domain on split-domain instances', function (): void {
+		$this->app->instance( HostResolver::class, new StaticHostResolver( [ 'social.example.com' => [ '203.0.114.11' ] ] ) );
+
+		Http::fake( [
+			'social.example.com/api/v1/accounts/verify_credentials' => Http::response( [ 'id' => '109', 'username' => 'jacob' ] ),
+			'social.example.com/api/v2/instance'                    => Http::response( [ 'domain' => 'example.com' ] ),
+		] );
+
+		$account = ( $this->account )( [ 'external_id' => '109@social.example.com', 'instance_url' => 'https://social.example.com' ], new MastodonAuthPayload( 'https://social.example.com', '109', 'c', 's', 't' ) );
+		$profile = ( $this->client )( $account )->verifyAuth();
+
+		expect( $profile->handle )->toBe( '@jacob@example.com' )
+			->and( $profile->externalId )->toBe( '109@social.example.com' );
 	} );
 
 	it( 'returns the stored payload unchanged on refresh, since tokens do not expire', function (): void {

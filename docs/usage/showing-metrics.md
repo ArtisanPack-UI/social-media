@@ -80,14 +80,19 @@ $summaries = $metrics->accountSummaries( Period::between( '2026-11-01', '2026-11
 
 ### Account summaries
 
-`accountSummaries()` returns one `AccountSummary` per account, with its followers at the end of the period, its growth over the period and how many posts it sent. A count the network doesn't report, or that hasn't been synced yet, is `null`, never 0, so show a dash rather than a zero.
+`accountSummaries()` returns one `AccountSummary` per account, with its followers at the end of the period, its growth over the period and how many posts it sent. A count the network doesn't report, or that hasn't been synced yet, is `null`, never 0, so show that it's unknown rather than a zero. A bare dash is read out as "dash", or skipped, by screen readers, so hide it from them and give them the words instead:
 
 ```blade
 <dl>
 	@foreach ( $summaries as $summary )
 		<dt>{{ $summary->account->display_name ?? $summary->account->handle }}</dt>
 		<dd>
-			{{ $summary->followers ?? '—' }}
+			@if ( null === $summary->followers )
+				<span aria-hidden="true">—</span>
+				<span class="sr-only">{{ __( 'Not available' ) }}</span>
+			@else
+				{{ $summary->followers }}
+			@endif
 			@if ( null !== $summary->growth )
 				{{ __( ':growth this period', [ 'growth' => sprintf( '%+d', $summary->growth ) ] ) }}
 			@endif
@@ -116,16 +121,25 @@ foreach ( $series[ $account->id ] as $point ) {
 
 ```blade
 @foreach ( $topPosts as $top )
-	<a href="{{ $top->url }}">{{ Str::limit( $top->segment?->body, 80 ) }}</a>
+	@php( $label = Str::limit( (string) $top->segment?->body, 80 ) ?: __( 'Post on :network', [ 'network' => $top->account->network ] ) )
+	@if ( $top->url )
+		<a href="{{ $top->url }}">{{ $label }}</a>
+	@else
+		<span>{{ $label }}</span>
+	@endif
 	{{ trans_choice( ':count interaction|:count interactions', $top->engagement, [ 'count' => $top->engagement ] ) }}
 @endforeach
 ```
+
+`url` is `null` when the network gave no link, and an image-only post has an empty `body`. The example only renders a link when there's a URL, so it never points back at the current page, and falls back to a label so the link always has a name. Give every link a text, and announce unknown counts in words.
 
 `sourceType` and `sourceId` hold the source reference your app stored on the post, so you can link back to the content it shared.
 
 ### Upcoming posts
 
 `upcomingPosts()` returns the next scheduled posts, soonest first, with their targets, accounts and first segments loaded: enough for a time, the network icons and an excerpt.
+
+> **Note:** Every string the package returns is plain text, and profile fields such as `display_name` and `handle`, error messages and post bodies come from the network or your users. Print them with `{{ }}` in Blade and `x-text` or `textContent` in JavaScript, never `{!! !!}`, `x-html` or `innerHTML`. Links such as `TopPost::$url`, a segment's `external_url`, `avatar_url` and `profile_url` are already limited to http(s) URLs.
 
 > **Note:** Periods are UTC days, because snapshots are stored per UTC day. Convert dates to your site's timezone when you display them.
 

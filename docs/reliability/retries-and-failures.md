@@ -14,7 +14,7 @@ Network clients report failures with four exceptions from `ArtisanPackUI\SocialM
 
 | The network… | Exception | Counts as an attempt | What happens |
 |---|---|---|---|
-| refused the request, but it may work later (a 5xx on a non-post call, a connection that never reached the server) | `RejectedException` with `retryable` true | Yes | Back to `pending`, retried after the backoff delay. Fails as `rejected` once `max_attempts` is reached. |
+| refused the request, but it may work later (a 5xx on a non-post call, a connection that never reached the server, a host whose DNS lookup failed) | `RejectedException` with `retryable` true | Yes | Back to `pending`, retried after the backoff delay. Fails as `rejected` once `max_attempts` is reached. |
 | refused the request for good (validation error, post too long, forbidden) | `RejectedException` with `retryable` false | Yes | Fails as `rejected` with the network's message. |
 | rate-limited the request | `RateLimitedException` | No | Back to `pending`, retried at the network's `retryAt`. Fails as `rate_limited` if that's more than `max_rate_limit_wait_minutes` away. |
 | refused the credentials | `AuthenticationException` | Yes | The credentials are refreshed once and the segment re-sent. If that fails too, the target fails as `authentication` and the account moves to `reconnect_required`. |
@@ -45,6 +45,8 @@ Before a target is claimed, it's validated against its network, and it's `skippe
 - its account's network isn't registered
 
 The target's `error` holds the reason, `error_kind` is `rejected`, and `TargetSkipped` fires. Fix the content or account, then retry the target.
+
+One exception: when a segment is still `publishing` from an earlier ambiguous send, the earlier send may have landed. The skip is then reported with `error_kind` `ambiguous`, and the error starts with "This may have posted. Check the account before retrying." ahead of the reason, so the author checks the account before retrying.
 
 ## Settings
 
@@ -112,7 +114,7 @@ See [Events](../reference/events.md) for every event.
 
 ## Retrying a failed target
 
-`retryTarget()` puts a `failed` or `skipped` target of a `partial` or `failed` post back in the queue:
+`retryTarget()` puts a `failed` or `skipped` target of a `partial` or `failed` post back in the queue. Retrying several targets of the same post works too: after the first retry the post is `publishing`, and later retries leave it there.
 
 ```php
 use ArtisanPackUI\SocialMedia\Facades\SocialMedia;
@@ -127,11 +129,11 @@ In one transaction it:
 
 - moves the target to `pending`, resets `attempts` to 0 and clears `error` and `error_kind`
 - moves its `failed` and `publishing` segments to `pending`, keeping the `published` ones, so a thread resumes where it stopped and replies to the last segment that went out
-- moves the post back to `publishing`
+- moves the post back to `publishing`, or leaves it there when another target is already being retried
 - queues `PublishToTarget`
 
 Resetting a `publishing` segment overrides the idempotency check on purpose: the author was told "This may have posted" and chose to retry. Within the network's idempotency window, the network still deduplicates. Each segment keeps its idempotency key, so editing its text before a retry doesn't make it a new post on networks that deduplicate. If the earlier attempt did post, the network returns that original post, not the edited one.
 
 A `skipped` target is validated again when it's claimed, and is skipped again unless its content or account was fixed first.
 
-`retryTarget()` throws `IllegalTransitionException` when the target isn't `failed` or `skipped`, or its post isn't `partial` or `failed`.
+`retryTarget()` throws `IllegalTransitionException` when the target isn't `failed` or `skipped`, or its post isn't `partial`, `failed` or `publishing`.

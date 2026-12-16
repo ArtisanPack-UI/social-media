@@ -17,6 +17,7 @@ The package works with its defaults. This page covers the settings you're most l
 | `SOCIAL_CACHE_STORE` | `cache_store` | The application's default store |
 | `SOCIAL_HTTP_ALLOW_PRIVATE_HOSTS` | `http.allow_private_hosts` | `false` |
 | `SOCIAL_BLUESKY_PLC_URL` | `bluesky.plc_url` | `https://plc.directory` |
+| `SOCIAL_BLUESKY_DNS_TIMEOUT` | `bluesky.dns_timeout` | `2` |
 
 ```env
 SOCIAL_QUEUE_CONNECTION=redis
@@ -61,7 +62,7 @@ Accounts store the key in their `network` column, so don't rename a key once acc
 ],
 ```
 
-- `grace_minutes` is how late a scheduled post may still go out. A post the scheduler finds later than that becomes `missed` instead of being sent hours after its moment.
+- `grace_minutes` is how late a scheduled post may still go out. A post the scheduler finds later than that becomes `missed` instead of being sent hours after its moment. It's at least 1: a value of 0 is read as 1, because every post would otherwise be late by the time its job runs.
 - `max_attempts` and `backoff_seconds` set how often and how quickly a failed send is retried.
 - `max_rate_limit_wait_minutes` is the longest a target waits out a network's rate limit before it fails.
 - `stale_minutes` is how long a send may run before the reaper treats it as abandoned.

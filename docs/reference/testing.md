@@ -148,6 +148,7 @@ A post on a fake network, from `FakeSocialNetwork::posts()` and the assertion ca
 | `body(): string` | `string` | The posted text. |
 | `position(): int` | `int` | The segment's position in its target, from 0. |
 | `idempotencyKey(): string` | `string` | The idempotency key it was sent with. |
+| `language(): ?string` | `string\|null` | The language it was sent with, from the post's `language`, or null. |
 | `isReply(): bool` | `bool` | Whether it's a reply within a thread. |
 
 ## `FakeAuthPayload`
@@ -226,7 +227,7 @@ Every model has a factory in `ArtisanPackUI\SocialMedia\Database\Factories`, aut
 | Factory | Default | States |
 |---|---|---|
 | `SocialAccountFactory` | A connected account on the `fake` network with a `FakeAuthPayload` token pair. | `connected()`, `reconnectRequired( string $message = 'The account\'s credentials were revoked.' )`, `disconnected()` |
-| `SocialPostFactory` | A draft post. | `draft()`, `scheduled( ?DateTimeInterface $at = null )` (a day from now by default), `held( string $sourceType = 'post', string $sourceId = '1' )`, `publishing()`, `published()`, `partial()`, `failed()`, `missed()`, `canceled()` |
+| `SocialPostFactory` | A draft post. | `inLanguage( string $language )`, `draft()`, `scheduled( ?DateTimeInterface $at = null )` (a day from now by default), `held( string $sourceType = 'post', string $sourceId = '1' )`, `publishing()`, `published()`, `partial()`, `failed()`, `missed()`, `canceled()` |
 | `SocialPostTargetFactory` | A pending target with one segment, on a new post and account. | `thread( int $segments = 3 )`, `pending()`, `publishing()`, `published()`, `failed( TargetErrorKind $kind = TargetErrorKind::Rejected, string $message = 'The network rejected the post.' )`, `skipped( string $message = 'The account is disconnected.' )` |
 | `SocialPostSegmentFactory` | A pending segment at the end of a target. | `pending()`, `publishing()`, `published()`, `failed()` |
 | `SocialAccountMetricFactory` | A daily follower snapshot. | |

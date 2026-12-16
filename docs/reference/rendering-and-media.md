@@ -20,7 +20,7 @@ The classes that turn templates into per-network drafts, and the contract your a
 |---|---|---|
 | `VARIABLES` | `const list<string>` | The variables every template can use: `[ 'title', 'url', 'excerpt', 'site' ]`. |
 | `DEFAULT_TEMPLATE` | `const string` | `{title} {url}`, used when neither the call nor the config gives a template. |
-| `__construct( NetworkRegistry $networks, Repository $config )` | | Created by the container. |
+| `__construct( NetworkRegistry $networks )` | | Created by the container. The templates and `app.name` are read from the config at render time, so a per-request config (such as a tenant's name under Octane) is used. |
 | `filter( Closure $filter )` | `static` | Adds a filter, `fn ( string $text, RenderContext $context ): string`, that every draft passes through before it's measured. Filters run in the order they were added. |
 | `forgetFilters()` | `static` | Removes every filter. |
 | `render( iterable $targets, array $variables, ?string $template = null, array $templates = [], bool $hasMedia = false )` | `list<RenderedDraft>` | Renders a draft for each target, in order. |
@@ -173,6 +173,15 @@ class LibraryMediaResolver implements MediaResolver
 | `temporary` | `bool` | `false` | Whether the package deletes the file after the upload. |
 
 The constructor takes the properties in that order, with the same defaults.
+
+The package never modifies the file at `path`. Before upload it reads the real type and dimensions from the file, then uploads either the file itself or a temporary copy, which it deletes when the send ends:
+
+- an image that fits and carries no metadata is uploaded as it is;
+- an image that fits but carries EXIF, XMP, IPTC or text metadata is copied without that metadata and without re-encoding (a JPEG's orientation is kept);
+- an image over the network's limits, or a JPEG with an EXIF rotation, is re-encoded, which drops all metadata.
+- an image whose header declares more than 100 megapixels (`ImagePreparer::MAX_DECODE_PIXELS`), or a GIF whose frames add up to more than 400 megapixels (`ImagePreparer::MAX_DECODE_FRAME_PIXELS`), is `media_too_large` and is never opened.
+
+See [Adding images](../usage/adding-images.md#how-images-are-prepared).
 
 ### Registering a resolver at runtime
 

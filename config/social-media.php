@@ -161,13 +161,17 @@ return [
 	| Bluesky
 	|--------------------------------------------------------------------------
 	|
-	| plc_url: the PLC directory that `did:plc` documents are read from, to
-	|          find an account's PDS. Requests to it go through SafeHttp.
+	| plc_url:     the PLC directory that `did:plc` documents are read from, to
+	|              find an account's PDS. Requests to it go through SafeHttp.
+	| dns_timeout: seconds a handle's `_atproto` DNS TXT lookup may take, across
+	|              all nameservers, before it falls back to the HTTPS
+	|              well-known URL.
 	|
 	*/
 
 	'bluesky' => [
-		'plc_url' => env( 'SOCIAL_BLUESKY_PLC_URL', 'https://plc.directory' ),
+		'plc_url'     => env( 'SOCIAL_BLUESKY_PLC_URL', 'https://plc.directory' ),
+		'dns_timeout' => env( 'SOCIAL_BLUESKY_DNS_TIMEOUT', 2 ),
 	],
 
 	/*
@@ -176,7 +180,7 @@ return [
 	|--------------------------------------------------------------------------
 	|
 	| grace_minutes:               how late a due post may still be sent before
-	|                              it becomes `missed`.
+	|                              it becomes `missed`. At least 1.
 	| stale_minutes:               how long a send may stay in flight before the
 	|                              reaper treats it as abandoned. At least 2: a
 	|                              send times out a minute before this.

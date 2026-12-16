@@ -39,7 +39,10 @@ class PublishingSettings
 	public const MIN_STALE_MINUTES = 2;
 
 	/**
-	 * How late a due post may still be sent, in minutes.
+	 * How late a due post may still be sent, in minutes. At least 1.
+	 *
+	 * A window of 0 would make every post late by the time its job runs, so
+	 * nothing would ever be sent.
 	 *
 	 * @since 1.0.0
 	 *
@@ -47,7 +50,7 @@ class PublishingSettings
 	 */
 	public function graceMinutes(): int
 	{
-		return $this->integer( 'grace_minutes', 60 );
+		return max( 1, $this->integer( 'grace_minutes', 60 ) );
 	}
 
 	/**
@@ -64,6 +67,9 @@ class PublishingSettings
 
 	/**
 	 * The most seconds one PublishToTarget run may take: a minute less than `stale_minutes`, and at least 60.
+	 *
+	 * It bounds a whole run, including media preparation and every segment
+	 * the run sends, not a single segment.
 	 *
 	 * @since 1.0.0
 	 *

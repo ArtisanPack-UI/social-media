@@ -118,7 +118,7 @@ it( 'follows the target transition matrix', function ( string $action, TargetSta
 dataset( 'segment transition matrix', function (): Generator {
 	$actions = [
 		'startSegment'     => [ 'pending' => SegmentStatus::Publishing ],
-		'segmentPublished' => [ 'publishing' => SegmentStatus::Published ],
+		'segmentPublished' => [ 'publishing' => SegmentStatus::Published, 'published' => SegmentStatus::Published ],
 		'segmentRejected'  => [ 'publishing' => SegmentStatus::Pending ],
 	];
 
@@ -301,3 +301,37 @@ it( 'leaves the target untouched when its segment can\'t be failed', function ()
 		->and( $target->fresh()->error )->toBeNull();
 	Event::assertNotDispatched( TargetFailed::class );
 } );
+
+it( 'returns a segment that is already published without throwing or announcing it again', function (): void {
+	$target  = forceStatus( publishingTarget(), TargetStatus::Publishing );
+	$segment = $target->segments()->firstOrFail();
+	$late    = SocialPostSegment::query()->findOrFail( $segment->id );
+
+	sendSegment( $segment );
+
+	Event::assertDispatchedTimes( SegmentPublished::class, 1 );
+	Event::assertDispatchedTimes( TargetPublished::class, 1 );
+
+	$result = app( SocialPublisher::class )->segmentPublished( $late, publishedPost( 'id-0' ) );
+
+	expect( $result->status )->toBe( SegmentStatus::Published )
+		->and( $result->external_post_id )->toBe( 'id-0' );
+	Event::assertDispatchedTimes( SegmentPublished::class, 1 );
+	Event::assertDispatchedTimes( TargetPublished::class, 1 );
+} );
+
+it( 'stores a published segment\'s URL only when it is an http(s) URL', function ( ?string $url, ?string $stored ): void {
+	$segment   = publishingTarget()->segments()->firstOrFail();
+	$publisher = app( SocialPublisher::class );
+	$publisher->startSegment( $segment );
+
+	$publisher->segmentPublished( $segment, new PublishedPost( new PostReference( '1', $url ), CarbonImmutable::now( 'UTC' ) ) );
+
+	expect( $segment->fresh()->external_url )->toBe( $stored );
+} )->with( [
+	'javascript' => [ 'javascript:alert(1)', null ],
+	'data'       => [ 'data:text/html,hi', null ],
+	'relative'   => [ '/posts/1', null ],
+	'https'      => [ 'https://example.test/posts/1', 'https://example.test/posts/1' ],
+	'none'       => [ null, null ],
+] );

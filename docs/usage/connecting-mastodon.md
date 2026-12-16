@@ -163,7 +163,7 @@ public function callback( Request $request, MastodonAuth $auth ): RedirectRespon
 |---|---|
 | `network` | `mastodon` |
 | `external_id` | `{account id}@{instance host}`, because account ids are only unique per instance |
-| `handle` | `@username@instance.host` |
+| `handle` | `@username@domain`. The domain is the instance host, or the account domain the instance reports when it serves its API from a subdomain of it, such as `@me@example.com` for an instance at `social.example.com`. |
 | `instance_url` | `https://instance.host` |
 | `metadata.instance_limits` | The instance's character, media and alt-text limits, which drafts and validation use |
 | `auth` | A [`MastodonAuthPayload`](../reference/networks.md#mastodonauthpayload), encrypted |

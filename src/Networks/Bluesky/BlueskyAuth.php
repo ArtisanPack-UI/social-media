@@ -18,6 +18,7 @@ use ArtisanPackUI\SocialMedia\Networks\Exceptions\AuthenticationException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RateLimitedException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RejectedException;
 use ArtisanPackUI\SocialMedia\Networks\Network;
+use SensitiveParameter;
 
 /**
  * Stateless helpers for connecting a Bluesky account with an app password.
@@ -86,7 +87,7 @@ class BlueskyAuth
 	 *
 	 * @return ConnectedAccount The account. Its external id is the DID, and `metadata` holds the DID and PDS URL.
 	 */
-	public function createSession( string $identifier, string $appPassword ): ConnectedAccount
+	public function createSession( string $identifier, #[SensitiveParameter] string $appPassword ): ConnectedAccount
 	{
 		$identifier  = trim( $identifier );
 		$appPassword = trim( $appPassword );
@@ -125,7 +126,7 @@ class BlueskyAuth
 	 *
 	 * @param  BlueskyAuthPayload  $auth  The stored session.
 	 *
-	 * @throws AuthenticationException When the refresh JWT is expired or revoked.
+	 * @throws AuthenticationException When the refresh JWT is expired or revoked, or the account isn't active on the PDS.
 	 * @throws RejectedException       When the PDS refuses the refresh for another reason.
 	 *
 	 * @return BlueskyAuthPayload The new session.
@@ -181,12 +182,12 @@ class BlueskyAuth
 	 * @param  string           $appPassword  The app password.
 	 * @param  string           $operation    The operation, for exceptions.
 	 *
-	 * @throws AuthenticationException When the PDS refuses the credentials.
+	 * @throws AuthenticationException When the PDS refuses the credentials, or the account isn't active on it.
 	 * @throws RejectedException       When the session is for another account or wasn't made with an app password.
 	 *
 	 * @return BlueskyAuthPayload The session.
 	 */
-	public function startSession( BlueskyIdentity $identity, string $appPassword, string $operation ): BlueskyAuthPayload
+	public function startSession( BlueskyIdentity $identity, #[SensitiveParameter] string $appPassword, string $operation ): BlueskyAuthPayload
 	{
 		$response = $this->api->call( 'POST', $identity->pdsUrl, 'com.atproto.server.createSession', $operation, [
 			'json' => [ 'identifier' => $identity->did, 'password' => $appPassword ],
@@ -226,11 +227,12 @@ class BlueskyAuth
 	 * @param  string|null              $handle       The verified handle.
 	 * @param  string                   $operation    The operation, for exceptions.
 	 *
-	 * @throws RejectedException When the response has no tokens or is for another DID.
+	 * @throws AuthenticationException When the PDS reports the account as not active (deactivated, suspended or taken down).
+	 * @throws RejectedException       When the response has no tokens or is for another DID.
 	 *
 	 * @return BlueskyAuthPayload The payload.
 	 */
-	protected function payloadFrom( array $session, string $did, string $pdsUrl, string $appPassword, ?string $handle, string $operation ): BlueskyAuthPayload
+	protected function payloadFrom( #[SensitiveParameter] array $session, string $did, string $pdsUrl, #[SensitiveParameter] string $appPassword, ?string $handle, string $operation ): BlueskyAuthPayload
 	{
 		$access  = $session['accessJwt'] ?? null;
 		$refresh = $session['refreshJwt'] ?? null;
@@ -246,6 +248,12 @@ class BlueskyAuth
 			$this->deleteQuietly( $payload );
 
 			throw new RejectedException( __( ':host returned a session for a different account.', [ 'host' => $host ] ), Network::BLUESKY, $operation, false, null, [ 'host' => $host ] );
+		}
+
+		if ( false === ( $session['active'] ?? true ) ) {
+			$this->deleteQuietly( $payload );
+
+			throw BlueskyApi::inactive( $session, $host, $operation );
 		}
 
 		return $payload;

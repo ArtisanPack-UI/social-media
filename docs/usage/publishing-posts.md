@@ -32,6 +32,7 @@ $post = SocialPost::create( [
 	'source_type'        => 'article',
 	'source_id'          => (string) $article->id,
 	'created_by_user_id' => (string) auth()->id(),
+	'language'           => 'en',
 ] );
 
 $mastodon = SocialAccount::where( 'network', 'mastodon' )->firstOrFail();
@@ -59,6 +60,8 @@ $post->addTarget(
 | `$link` | `string\|null` | The link to share. |
 | `$linkPreview` | `array\|null` | `title`, `description` and `image_media_id` for the link card. |
 
+Set `language` to the post's BCP-47 language tag, such as `en` or `pt-BR`. Bluesky uses it for its language feeds and filters, and Mastodon for its language filters and translation. Tumblr has no post language and ignores it. Leave it null when you don't know it. It's trimmed, an empty value is stored as null, and like the rest of the content it can only change while the post is editable.
+
 A new post starts as a `draft`. Its status and due time aren't mass-assignable: they only change through the publisher, as described below.
 
 > **Tip:** To turn a title and URL into text for each network, use the [post renderer](rendering-drafts.md) and pass its text to `addTarget()`.
@@ -70,10 +73,10 @@ Each network shows links in its own way, set by its capabilities:
 | Network | How links show | What the package sends |
 |---|---|---|
 | Mastodon | The server builds a preview from the first URL in the text. | Nothing extra. Put the URL in the text. |
-| Bluesky | A link card the client builds. | A card from the target's `link` and `link_preview`. With an empty `link_preview`, the package reads the page's Open Graph tags instead. |
+| Bluesky | A link card the client builds. | A card from the target's `link` and `link_preview`. With an empty `link_preview`, the package reads the page's Open Graph tags instead, converting them to UTF-8 from the charset the page declares. |
 | Tumblr | A native link block. | A link block from the target's `link` and `link_preview`. |
 
-The card always goes with the first segment of a thread. Bluesky can't show a card and images in the same post, so when the first segment has images the card is dropped, and validation reports `link_card_dropped`. That violation is the only one that doesn't block the post.
+The card always goes with the first segment of a thread. Bluesky can't show a card and images in the same post, so when the first segment has images the card is dropped, and validation reports `link_card_dropped`. That violation and `alt_text_missing` (an image without alt text, see [Adding images](adding-images.md#check-images-before-sending)) are the only ones that don't block the post.
 
 `image_media_id` in the preview is a media id your [media resolver](../installation/media-resolver.md) understands. Bluesky uses it as the card's thumbnail.
 
@@ -87,7 +90,7 @@ $target = $post->targets()->firstOrFail();
 $target->setSegments( [ 'Updated text for this account.' ] );
 ```
 
-Content can change while the post is `draft`, `scheduled`, `held` or `missed`. That covers segments, links and adding or removing targets. `$post->isEditable()` tells you whether it can, so your editor can lock itself. Once a send starts, the content belongs to the publishing jobs, and any change throws `IllegalTransitionException`.
+Content can change while the post is `draft`, `scheduled`, `held` or `missed`. That covers segments, links and adding or removing targets, except that a `scheduled`, `held` or `missed` post must keep at least one target: deleting its last one throws `IllegalTransitionException`. `$post->isEditable()` tells you whether it can, so your editor can lock itself. Once a send starts, the content belongs to the publishing jobs, and any change throws `IllegalTransitionException`.
 
 After a `partial` or `failed` post, a `failed` or `skipped` target can still change its unpublished segments before you [retry it](#retry-a-failed-target). Its published segments must stay as they are, at the same positions, so pass them back unchanged:
 
@@ -121,6 +124,8 @@ foreach ( $post->targets as $target ) {
 ```
 
 Each `Violation` has a `code` (such as `text_too_long` or `thread_unsupported`), a `message` ready to display, and the `segment`, `index`, `limit` and `actual` values it applies to. `toArray()` serializes it for a frontend.
+
+For a [thread](threads.md), say which post each message is about: show `segment + 1` next to it, or use `describe()`, which returns the message prefixed with the post number (`Post 3: …`). Show each message next to the field it applies to, and tie the two together with `aria-describedby`, so people using screen readers hear the problem when they reach that post. When a thread's target is skipped, its `error` already names each post this way.
 
 To check content that isn't saved yet, such as a live character count in a composer, pass the account's capabilities and the segments to `validate()`:
 
@@ -166,7 +171,7 @@ Once every target has finished, the post rolls up to its outcome:
 | `partial` | Some segments published, and some targets failed or were skipped. A half-sent thread counts here. |
 | `failed` | No segment published on any target. |
 
-Each target ends as `published`, `failed` or `skipped`. A failed target's `error` holds a message ready to display, and `error_kind` says why it failed:
+Each target ends as `published`, `failed` or `skipped`. A failed target's `error` holds a message ready to display, translated in the queue worker's locale (see [Translations](../installation/translations.md#stored-messages-use-the-jobs-locale)), and `error_kind` says why it failed:
 
 | `error_kind` | Meaning |
 |---|---|
@@ -214,7 +219,7 @@ A post that is sending or finished can't be canceled. To take a published post d
 
 ## Copy a post
 
-`duplicate()` copies a post in any status as a new `draft`. The copy keeps the source record, the author, every target and its content. It has no date, every target is `pending`, and every segment gets a new idempotency key, so the networks treat it as a new post.
+`duplicate()` copies a post in any status as a new `draft`. The copy keeps the source record, the author, the language, every target and its content. It has no date, every target is `pending`, and every segment gets a new idempotency key, so the networks treat it as a new post.
 
 ```php
 $copy = SocialMedia::publisher()->duplicate( $post );

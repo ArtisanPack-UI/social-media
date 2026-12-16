@@ -84,6 +84,10 @@ A network's stored credentials, encrypted at rest in the account's `auth` column
 | `toArray(): array` | `array<string, mixed>` | Serializes the payload for storage. Include a `v` version key. |
 | `static fromArray( array $data ): static` | `static` | Rebuilds a payload from `toArray()` output. |
 
+**Secrets in traces and dumps.** The bundled payloads (`BlueskyAuthPayload`, `MastodonAuthPayload`, `TumblrAuthPayload`), `MastodonAppRegistration`, `TumblrAppCredentials` and `FakeAuthPayload` mark every secret constructor parameter `#[\SensitiveParameter]`, and so do the network helpers that take a password, token, OAuth code or PKCE verifier (`BlueskyAuth`, `BlueskyApi::call()`, `MastodonApi::send()`, `MastodonAuth::exchangeCode()`, `TumblrApi::send()`, `TumblrAuth::exchangeCode()`, `Pkce::challenge()`, `SafeHttp::send()` and others). An exception's stack trace, which Laravel writes to the log and to `failed_jobs.exception`, then shows `Object(SensitiveParameterValue)` instead of the first characters of the secret. Their `__debugInfo()` replaces each secret with `[redacted]`, so `var_dump()`, `print_r()` and Xdebug show the non-secret fields (DID, PDS URL, instance URL, client id, scope, expiry and so on) without the secrets. Symfony's VarDumper (`dump()`, `dd()`) reads public properties directly, so don't dump a payload there in production.
+
+A custom payload should do the same: mark its secret constructor parameters `#[\SensitiveParameter]`, mark any method parameter that receives a secret, and add a `__debugInfo()` that redacts them. See [Adding a network](../advanced/adding-a-network.md#credentials).
+
 ## Network keys and capabilities
 
 ### `NetworkCapabilities`
@@ -281,7 +285,7 @@ $text = new TextLimits( counter: AcmeTextCounter::class, unit: TextUnit::Graphem
 
 `ArtisanPackUI\SocialMedia\Networks\Capabilities\Violation` · `final readonly` · implements `JsonSerializable`
 
-One way content breaks a network's limits. The code is a stable string to switch on; the message is translated and ready to display.
+One way content breaks a network's limits. The code is a stable string to switch on; the message is translated in the locale active when it was created. See [Translations](../installation/translations.md).
 
 **Since:** 1.0.0
 
@@ -300,6 +304,7 @@ One way content breaks a network's limits. The code is a stable string to switch
 | `ALT_TEXT_TOO_LONG` | `alt_text_too_long` | An item's alt text is too long. |
 | `THREAD_UNSUPPORTED` | `thread_unsupported` | The target is a thread and the network doesn't support threads. |
 | `LINK_CARD_DROPPED` | `link_card_dropped` | The link preview won't show because the post has images. Informational: it doesn't block. |
+| `ALT_TEXT_MISSING` | `alt_text_missing` | An image has no alt text from the segment or the media resolver, on a network that supports alt text. `index` is the media index. Reported only by `validateMedia()`. Informational: it doesn't block. |
 
 | Member | Type | Description |
 |---|---|---|
@@ -315,7 +320,8 @@ One way content breaks a network's limits. The code is a stable string to switch
 | `__construct( string $code, string $message, ?int $segment = null, ?int $index = null, ?int $limit = null, ?int $actual = null )` | | Creates a violation with your own message. |
 | `static make( string $code, ?int $segment = null, ?int $index = null, ?int $limit = null, ?int $actual = null ): self` | `self` | Creates a violation with the package's message for its code. |
 | `forSegment( int $segment ): self` | `self` | A copy that belongs to a segment. |
-| `isBlocking(): bool` | `bool` | Whether it blocks the target. Only `link_card_dropped` doesn't. |
+| `describe(): string` | `string` | The message with the 1-based post it belongs to, such as `Post 3: The text is 320 characters long. The limit is 300.`, for a thread. A violation without a segment returns the bare message. Skip reasons for a thread are built from it. |
+| `isBlocking(): bool` | `bool` | Whether it blocks the target. Only `link_card_dropped` and `alt_text_missing` don't. |
 | `toArray(): array` | `array` | `code`, `message`, `segment`, `index`, `limit`, `actual`. |
 | `jsonSerialize(): array` | `array` | The same as `toArray()`. |
 
@@ -336,7 +342,7 @@ Checks a target's content against its network's capabilities, at compose time an
 |---|---|---|
 | `validateTarget( SocialPostTarget $target ): array` | `list<Violation>` | Checks a saved target with its account's capabilities. Violations carry each segment's saved position. Throws `UnknownNetworkException` or `InvalidNetworkDriverException` when the account's driver is missing or invalid. |
 | `validate( NetworkCapabilities $capabilities, array $segments, bool $hasLink = false ): array` | `list<Violation>` | Checks content that may not be saved yet. `$segments` is a list of bodies, or of `['body' => …, 'media' => […]]` arrays. Thread support comes first, then each segment's violations, then the link card. No segments at all is `text_empty`. |
-| `validateMedia( NetworkCapabilities $capabilities, array $segments ): array` | `list<Violation>` | Resolves every image and checks it can be brought under the network's limits. It reads the files, so run it on save rather than on every keystroke. |
+| `validateMedia( NetworkCapabilities $capabilities, array $segments ): array` | `list<Violation>` | Resolves every image and checks it can be brought under the network's limits. It reads the files, so run it on save rather than on every keystroke. It also reports a non-blocking `alt_text_missing` for each image without alt text. |
 | `validateSegment( NetworkCapabilities $capabilities, string $body, ?array $media = null, int $position = 0 ): array` | `list<Violation>` | Checks one segment's text and media. |
 
 ```php
@@ -364,6 +370,7 @@ One segment to publish. The job sends the same request unchanged on every retry.
 | `$media` | `list<PreparedMedia>` | Images to attach, in order, already within the network's limits. Default `[]`. |
 | `$link` | `LinkCard\|null` | The target's link and preview, on segment 0 only, when the target has a link. The client handles it as its `LinkBehavior` says. |
 | `$position` | `int` | The segment's 0-based position in its thread. Default 0. |
+| `$language` | `string\|null` | The post's language, a BCP-47 tag such as `en` or `pt-BR`, or null when the post has none. Send it where the network takes a language, such as Bluesky's `langs` or Mastodon's `language`, and ignore it otherwise. Its format isn't checked. Default null. |
 
 ### `PublishedPost`
 

@@ -31,8 +31,13 @@ A network you add yourself declares its own guarantee; see [Adding a network](..
 A segment whose send ended ambiguously stays `publishing`. Before it's sent again, by a retry or by [the reaper](stuck-posts-and-the-reaper.md), the package checks:
 
 ```php
-$client->idempotency()->covers( $segment->first_attempted_at, now( 'UTC' ) );
+$client->idempotency()->covers(
+	$segment->first_attempted_at,
+	now( 'UTC' )->addSeconds( $publisher->settings()->sendTimeoutSeconds() ),
+);
 ```
+
+Coverage is checked at the end of the send window, not at the moment the check runs. The request reaches the network only after the segment's images upload, and a `PublishToTarget` run can't outlive its timeout, so a re-send is approved only when the key will still be live when the post arrives. With the default `stale_minutes` of 15, that's about 14 minutes inside Mastodon's one-hour window.
 
 - **Covered:** it's sent again, and the network deduplicates.
 - **Not covered:** it isn't sent. The target fails with `error_kind` `ambiguous` and the message "This may have posted. Check the account before retrying."

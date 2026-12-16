@@ -56,9 +56,11 @@ class PublishToTarget implements ShouldQueue
 	/**
 	 * The most seconds one run may take: a minute less than `stale_minutes`, which is at least 2.
 	 *
-	 * The claim is renewed before each segment, so this bounds a single
-	 * segment's send. A worker killed by it leaves the target `publishing`,
-	 * for the reaper to resolve with the re-send rule.
+	 * It bounds the whole run: media preparation and every segment sent in
+	 * it. A run that has sent a segment and nears the timeout hands the rest
+	 * of the thread to a fresh job instead, without counting an attempt. A
+	 * worker killed by the timeout leaves the target `publishing`, for the
+	 * reaper to resolve with the re-send rule.
 	 *
 	 * @since 1.0.0
 	 *

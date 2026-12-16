@@ -159,8 +159,11 @@ class MastodonClient implements NetworkClient, SupportsThreads
 	 * Reads favourites, boosts, replies and quotes for statuses.
 	 *
 	 * Uses `GET /api/v1/statuses?id[]=` (Mastodon 4.3+) in batches. A server
-	 * that doesn't have it (404 or 405), or answers a batch with nothing, is
-	 * read one status at a time instead.
+	 * that doesn't have it (404 or 405) is read one status at a time instead.
+	 * A batch answered with nothing is read one at a time too, and batching
+	 * stops only when that finds statuses the batch left out: Pleroma and
+	 * Akkoma answer the path but read `ids[]`, so they return nothing for
+	 * `id[]`. A chunk whose statuses are all deleted doesn't stop batching.
 	 *
 	 * @since 1.0.0
 	 *
@@ -188,6 +191,9 @@ class MastodonClient implements NetworkClient, SupportsThreads
 			if ( null === $statuses ) {
 				$batched  = false;
 				$statuses = $this->statusesOneByOne( $auth, $chunk );
+			} elseif ( [] === $statuses ) {
+				$statuses = $this->statusesOneByOne( $auth, $chunk );
+				$batched  = [] === $statuses;
 			}
 
 			foreach ( $statuses as $status ) {
@@ -218,9 +224,10 @@ class MastodonClient implements NetworkClient, SupportsThreads
 	 */
 	public function verifyAuth(): AccountProfile
 	{
-		$auth    = $this->auth( 'verifyAuth' );
-		$account = $this->verifyCredentials( $auth, 'verifyAuth' );
-		$profile = MastodonProfile::fromAccount( $account, $auth->instanceUrl, 'verifyAuth' );
+		$auth     = $this->auth( 'verifyAuth' );
+		$account  = $this->verifyCredentials( $auth, 'verifyAuth' );
+		$instance = $this->api->instance( $auth->instanceUrl, $auth->accessToken );
+		$profile  = MastodonProfile::fromAccount( $account, $auth->instanceUrl, 'verifyAuth', MastodonApi::accountDomain( $instance, $auth->instanceUrl ) );
 
 		return new AccountProfile(
 			externalId: $profile->externalId,
@@ -228,7 +235,7 @@ class MastodonClient implements NetworkClient, SupportsThreads
 			displayName: $profile->displayName,
 			avatarUrl: $profile->avatarUrl,
 			profileUrl: $profile->profileUrl,
-			metadata: [ 'instance_limits' => $this->api->instanceLimits( $auth->instanceUrl, $auth->accessToken ) ],
+			metadata: [ 'instance_limits' => MastodonApi::extractLimits( $instance ) ],
 		);
 	}
 
@@ -288,6 +295,7 @@ class MastodonClient implements NetworkClient, SupportsThreads
 			'status'         => '' === $request->body ? null : $request->body,
 			'media_ids'      => [] === $mediaIds ? null : $mediaIds,
 			'in_reply_to_id' => $inReplyTo,
+			'language'       => $request->language,
 		], static fn ( mixed $value ): bool => null !== $value );
 
 		$response = $this->api->send(
@@ -313,8 +321,10 @@ class MastodonClient implements NetworkClient, SupportsThreads
 			);
 		}
 
+		$url = SocialAccount::webUrl( $this->stringField( $status, 'url' ) ) ?? SocialAccount::webUrl( $this->stringField( $status, 'uri' ) );
+
 		return new PublishedPost(
-			reference: new PostReference( $id, $this->stringField( $status, 'url' ) ?? $this->stringField( $status, 'uri' ) ),
+			reference: new PostReference( $id, $url ),
 			publishedAt: $this->timestamp( $status['created_at'] ?? null ),
 		);
 	}
@@ -329,11 +339,7 @@ class MastodonClient implements NetworkClient, SupportsThreads
 	 *
 	 * @throws RejectedException When the instance refuses the read.
 	 *
-	 * An empty list also gives null: Pleroma and Akkoma answer this path but
-	 * read `ids[]`, so they return nothing for `id[]`. Reading one at a time
-	 * then costs a call per status where every status really is gone, which is rare.
-	 *
-	 * @return list<array<array-key, mixed>>|null The statuses, or null when the server has no usable batch endpoint.
+	 * @return list<array<array-key, mixed>>|null The statuses, empty when the server returned none, or null when the server has no usable batch endpoint (404, 405 or a body that isn't a list).
 	 */
 	protected function statusesBatch( MastodonAuthPayload $auth, array $ids ): ?array
 	{
@@ -351,7 +357,7 @@ class MastodonClient implements NetworkClient, SupportsThreads
 
 		$statuses = $this->api->json( $response, $auth->host(), 'fetchPostMetrics' );
 
-		if ( [] === $statuses || ! array_is_list( $statuses ) ) {
+		if ( ! array_is_list( $statuses ) ) {
 			return null;
 		}
 

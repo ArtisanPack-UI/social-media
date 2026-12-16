@@ -19,7 +19,6 @@ use ArtisanPackUI\SocialMedia\Networks\Exceptions\InvalidNetworkDriverException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\UnknownNetworkException;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
 use Closure;
-use Illuminate\Contracts\Config\Repository;
 use InvalidArgumentException;
 use Stringable;
 use UnexpectedValueException;
@@ -88,10 +87,12 @@ class PostRenderer
 	 *
 	 * @since 1.0.0
 	 *
+	 * Templates and the site name are read from the config at render time, not
+	 * here, so a singleton under Octane sees each request's config.
+	 *
 	 * @param  NetworkRegistry  $networks  Gives each target's capabilities.
-	 * @param  Repository       $config    Holds the configured templates and the site name.
 	 */
-	public function __construct( protected NetworkRegistry $networks, protected Repository $config )
+	public function __construct( protected NetworkRegistry $networks )
 	{
 	}
 
@@ -304,11 +305,11 @@ class PostRenderer
 	 */
 	protected function templateFor( string $network, ?string $template, array $templates ): string
 	{
-		$configured = $this->config->get( 'social-media.templates.networks' );
+		$configured = config( 'social-media.templates.networks' );
 		$chosen     = $templates[ $network ]
 			?? $template
 			?? ( is_array( $configured ) ? ( $configured[ $network ] ?? null ) : null )
-			?? $this->config->get( 'social-media.templates.default' )
+			?? config( 'social-media.templates.default' )
 			?? self::DEFAULT_TEMPLATE;
 
 		if ( ! is_string( $chosen ) ) {
@@ -332,7 +333,7 @@ class PostRenderer
 	protected function values( array $variables ): array
 	{
 		$values = array_fill_keys( self::VARIABLES, '' );
-		$site   = $this->config->get( 'app.name' );
+		$site   = config( 'app.name' );
 
 		$values['site'] = is_string( $site ) ? $site : '';
 

@@ -7,6 +7,7 @@ use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyAuthPayload;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyCapabilities;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyClient;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyDriver;
+use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyLinkCards;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyRecordKey;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\TxtResolver;
 use ArtisanPackUI\SocialMedia\Networks\Contracts\SupportsThreads;
@@ -22,6 +23,7 @@ use ArtisanPackUI\SocialMedia\Networks\Exceptions\RateLimitedException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RejectedException;
 use ArtisanPackUI\SocialMedia\Networks\Http\HostResolver;
 use ArtisanPackUI\SocialMedia\Networks\Http\SafeHttp;
+use ArtisanPackUI\SocialMedia\Networks\Http\UnsafeRequestException;
 use ArtisanPackUI\SocialMedia\Networks\Network;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
 use Carbon\CarbonImmutable;
@@ -417,6 +419,19 @@ describe( 'publishing', function (): void {
 
 		Http::assertNothingSent();
 	} );
+
+	it( 'explains a UUIDv4 key in a translatable message', function (): void {
+		Http::fake();
+
+		$exception = ( $this->failure )( fn () => ( $this->client )()->publish( new PublishRequest( (string) Str::uuid(), 'Hello' ) ) );
+
+		expect( $exception )->toBeInstanceOf( RejectedException::class )
+			->and( $exception->retryable )->toBeFalse()
+			->and( $exception->getMessage() )->toBe( __( 'The post could not be given a Bluesky record key. Its idempotency key must be a UUIDv7.' ) )
+			->and( $exception->getPrevious() )->toBeInstanceOf( InvalidArgumentException::class );
+
+		Http::assertNothingSent();
+	} );
 } );
 
 describe( 'link cards', function (): void {
@@ -446,6 +461,19 @@ describe( 'link cards', function (): void {
 
 		Http::assertNotSent( fn ( Request $request ): bool => str_contains( $request->url(), 'news.example' ) );
 	} );
+
+	it( 'reads a page title in the charset the page declares', function ( string $body, string $contentType, string $title ): void {
+		Http::fake( [ 'news.example/*' => Http::response( $body, 200, [ 'Content-Type' => $contentType ] ) ] );
+
+		expect( app( BlueskyLinkCards::class )->page( 'https://news.example/a' )['title'] )->toBe( $title );
+	} )->with( [
+		'Shift_JIS header and meta' => [ fn () => mb_convert_encoding( '<html><head><meta charset="Shift_JIS"><title>日本語のタイトル</title></head></html>', 'SJIS', 'UTF-8' ), 'text/html; charset=Shift_JIS', '日本語のタイトル' ],
+		'Shift_JIS meta only'       => [ fn () => mb_convert_encoding( '<html><head><meta charset="Shift_JIS"><title>日本語のタイトル</title></head></html>', 'SJIS', 'UTF-8' ), 'text/html', '日本語のタイトル' ],
+		'Latin-1 http-equiv'        => [ fn () => mb_convert_encoding( '<html><head><meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1"><title>Café</title></head></html>', 'ISO-8859-1', 'UTF-8' ), 'text/html', 'Café' ],
+		'Latin-1 header'            => [ fn () => mb_convert_encoding( '<html><head><title>Café</title></head></html>', 'ISO-8859-1', 'UTF-8' ), 'text/html; charset=ISO-8859-1', 'Café' ],
+		'UTF-8 with no charset'     => [ fn () => '<html><head><title>Café 日本</title></head></html>', 'text/html', 'Café 日本' ],
+		'unknown charset'           => [ fn () => '<html><head><title>Plain</title></head></html>', 'text/html; charset=x-made-up', 'Plain' ],
+	] );
 
 	it( 'falls back to the page\'s Open Graph tags and image when there is no preview', function (): void {
 		$image = imageFixture( 1200, 630 );
@@ -615,6 +643,20 @@ describe( 'errors', function (): void {
 
 		Http::assertNothingSent();
 	} );
+
+	it( 'retries a post when the PDS host does not resolve', function (): void {
+		Http::fake();
+
+		$payload   = BlueskyAuthPayload::fromSession( Bluesky::DID, 'https://flaky.example', 'pw', Bluesky::accessJwt(), Bluesky::refreshJwt() );
+		$exception = ( $this->failure )( fn () => ( $this->client )( ( $this->account )( $payload ) )->publish( new PublishRequest( $this->key, 'Hello' ) ) );
+
+		expect( $exception )->toBeInstanceOf( RejectedException::class )
+			->and( $exception )->not->toBeInstanceOf( AmbiguousException::class )
+			->and( $exception->retryable )->toBeTrue()
+			->and( $exception->context['reason'] )->toBe( UnsafeRequestException::UNRESOLVABLE_HOST );
+
+		Http::assertNothingSent();
+	} );
 } );
 
 describe( 'deleting and reading', function (): void {
@@ -708,6 +750,17 @@ describe( 'deleting and reading', function (): void {
 
 		expect( ( $this->failure )( fn () => ( $this->client )()->verifyAuth() ) )->toBeInstanceOf( AuthenticationException::class );
 	} );
+
+	it( 'refuses a session the PDS reports as not active', function (): void {
+		Http::fake( [ 'pds.example/xrpc/com.atproto.server.getSession' => Http::response( [ 'did' => Bluesky::DID, 'handle' => Bluesky::HANDLE, 'active' => false, 'status' => 'suspended' ] ) ] );
+
+		$exception = ( $this->failure )( fn () => ( $this->client )()->verifyAuth() );
+
+		expect( $exception )->toBeInstanceOf( AuthenticationException::class )
+			->and( $exception->context['xrpc_error'] )->toBe( 'AccountInactive' )
+			->and( $exception->context['status'] )->toBe( 'suspended' )
+			->and( $exception->getMessage() )->toBe( __( 'The Bluesky account is suspended or taken down on :host.', [ 'host' => 'pds.example' ] ) );
+	} );
 } );
 
 describe( 'refreshing', function (): void {
@@ -737,6 +790,34 @@ describe( 'refreshing', function (): void {
 			->and( $fresh->appPassword )->toBe( 'abcd-efgh-ijkl-mnop' );
 
 		Http::assertSent( fn ( Request $request ): bool => str_contains( $request->url(), 'pds2.example/xrpc/com.atproto.server.createSession' ) && 'abcd-efgh-ijkl-mnop' === $request->data()['password'] );
+	} );
+
+	it( 'follows a did:plc account to its new PDS when the old PDS reports it inactive', function (): void {
+		Http::fake( [
+			'pds.example/xrpc/com.atproto.server.refreshSession' => Http::response( [ ...Bluesky::session(), 'active' => false, 'status' => 'deactivated' ] ),
+			'pds.example/xrpc/com.atproto.server.deleteSession'  => Http::response( [] ),
+			'plc.directory/*'                                    => Http::response( Bluesky::didDocument( pds: 'https://pds2.example' ) ),
+			'pds2.example/xrpc/com.atproto.server.createSession' => Http::response( Bluesky::session() ),
+		] );
+
+		$fresh = ( $this->client )()->refreshAuth();
+
+		expect( $fresh->pdsUrl )->toBe( 'https://pds2.example' );
+	} );
+
+	it( 'asks for a reconnect when the account is inactive and has not moved', function (): void {
+		Http::fake( [
+			'pds.example/xrpc/com.atproto.server.refreshSession' => Http::response( [ ...Bluesky::session(), 'active' => false, 'status' => 'deactivated' ] ),
+			'pds.example/xrpc/com.atproto.server.createSession'  => Http::response( [ ...Bluesky::session(), 'active' => false, 'status' => 'deactivated' ] ),
+			'pds.example/xrpc/com.atproto.server.deleteSession'  => Http::response( [] ),
+			'plc.directory/*'                                    => Http::response( Bluesky::didDocument() ),
+		] );
+
+		$exception = ( $this->failure )( fn () => ( $this->client )()->refreshAuth() );
+
+		expect( $exception )->toBeInstanceOf( AuthenticationException::class )
+			->and( $exception->operation )->toBe( 'refreshAuth' )
+			->and( $exception->context['status'] )->toBe( 'deactivated' );
 	} );
 
 	it( 'does not send the app password to a new PDS named by a did:web document', function (): void {

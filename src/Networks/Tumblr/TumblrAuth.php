@@ -18,6 +18,7 @@ use ArtisanPackUI\SocialMedia\Networks\Exceptions\AuthenticationException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RejectedException;
 use ArtisanPackUI\SocialMedia\Networks\Network;
 use Carbon\CarbonImmutable;
+use SensitiveParameter;
 
 /**
  * Stateless helpers for connecting Tumblr blogs.
@@ -106,7 +107,7 @@ class TumblrAuth
 	 *
 	 * @return TumblrGrant The user and one account per blog they can post to. Every account carries the same payload.
 	 */
-	public function exchangeCode( TumblrAppCredentials $app, string $code, string $redirectUri ): TumblrGrant
+	public function exchangeCode( TumblrAppCredentials $app, #[SensitiveParameter] string $code, string $redirectUri ): TumblrGrant
 	{
 		$issuedAt = CarbonImmutable::now( 'UTC' );
 		$response = $this->api->send( 'POST', '/v2/oauth2/token', 'exchangeCode', [
@@ -199,7 +200,7 @@ class TumblrAuth
 	 *
 	 * @return array<array-key, mixed> The `user` object.
 	 */
-	public function user( string $accessToken, string $operation ): array
+	public function user( #[SensitiveParameter] string $accessToken, string $operation ): array
 	{
 		$response = $this->api->send( 'GET', '/v2/user/info', $operation, [], $accessToken );
 		$user     = $this->api->envelope( $response, $operation )['user'] ?? null;
@@ -227,7 +228,7 @@ class TumblrAuth
 	 *
 	 * @return TumblrAuthPayload The payload.
 	 */
-	protected function payload( TumblrAppCredentials $app, array $token, CarbonImmutable $issuedAt, string $access, string $refresh, string $userName, string $grantId, string $fallbackScope = '' ): TumblrAuthPayload
+	protected function payload( TumblrAppCredentials $app, #[SensitiveParameter] array $token, CarbonImmutable $issuedAt, #[SensitiveParameter] string $access, #[SensitiveParameter] string $refresh, string $userName, string $grantId, string $fallbackScope = '' ): TumblrAuthPayload
 	{
 		$expiresIn = is_int( $token['expires_in'] ?? null ) && $token['expires_in'] > 0 ? $token['expires_in'] : self::DEFAULT_EXPIRES_IN;
 
@@ -257,7 +258,7 @@ class TumblrAuth
 	 *
 	 * @return string The token.
 	 */
-	protected function tokenString( array $token, string $key, string $operation ): string
+	protected function tokenString( #[SensitiveParameter] array $token, string $key, string $operation ): string
 	{
 		$value = $token[ $key ] ?? null;
 

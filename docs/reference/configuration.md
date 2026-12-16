@@ -77,6 +77,7 @@ These apply to requests made through `SafeHttp`: those to hosts an admin types i
 | Key | Default | Description |
 |---|---|---|
 | `bluesky.plc_url` | `'https://plc.directory'` (env `SOCIAL_BLUESKY_PLC_URL`) | The PLC directory `did:plc` documents are read from, to find an account's PDS. Requests to it go through `SafeHttp`. |
+| `bluesky.dns_timeout` | `2` (env `SOCIAL_BLUESKY_DNS_TIMEOUT`) | Seconds a handle's `_atproto` DNS TXT lookup may take, across all the nameservers in `/etc/resolv.conf`, before handle resolution falls back to the HTTPS well-known URL. Without a readable `/etc/resolv.conf`, the lookup uses PHP's `dns_get_record()`, which can't be timed out. |
 
 ## Publishing
 
@@ -84,7 +85,7 @@ Read through `PublishingSettings`. See [Reliability](../reliability.md).
 
 | Key | Default | Description |
 |---|---|---|
-| `publishing.grace_minutes` | `60` | How late a due post may still be sent. A post later than this becomes `missed`. |
+| `publishing.grace_minutes` | `60` | How late a due post may still be sent. A post later than this becomes `missed`. At least 1. |
 | `publishing.stale_minutes` | `15` | How long a send may stay in flight before the reaper treats it as abandoned. At least 2. `PublishToTarget` times out a minute before this. |
 | `publishing.max_attempts` | `3` | Send attempts per target in one round of retries. At least 1. Waiting out a rate limit doesn't count as an attempt. |
 | `publishing.backoff_seconds` | `[ 60, 300 ]` | The delays before attempts 2, 3 and so on, in seconds. The last delay repeats when there are more attempts than delays. A single number is read as a one-item list. |

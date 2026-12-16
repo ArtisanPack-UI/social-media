@@ -270,6 +270,43 @@ describe( 'exchangeCode', function (): void {
 			->and( MastodonCapabilities::make( $limits )->media->altText->maxLength )->toBe( 1500 );
 	} );
 
+	it( 'builds the handle from the instance domain on split-domain instances', function (): void {
+		$this->app->instance( HostResolver::class, new StaticHostResolver( [ 'social.example.com' => [ '203.0.114.11' ] ] ) );
+
+		Http::fake( [
+			'social.example.com/oauth/token'                        => Http::response( [ 'access_token' => 'token-123' ] ),
+			'social.example.com/api/v1/accounts/verify_credentials' => Http::response( [ 'id' => '109', 'username' => 'jacob' ] ),
+			'social.example.com/api/v2/instance'                    => Http::response( [ 'domain' => 'example.com' ] ),
+		] );
+
+		$registration = new MastodonAppRegistration( 'https://social.example.com', 'client-id', 'client-secret', [ 'https://host.example/callback' ] );
+		$connection   = ( $this->auth )()->exchangeCode( $registration, 'code-1', 'https://host.example/callback' );
+
+		expect( $connection->handle )->toBe( '@jacob@example.com' )
+			->and( $connection->externalId )->toBe( '109@social.example.com' );
+	} );
+
+	it( 'keeps the API host in the handle when the instance names a domain it is not part of', function (): void {
+		Http::fake( ( $this->connectFakes )( [ ...$this->instance, 'domain' => 'mastodon.social' ] ) );
+
+		$connection = ( $this->auth )()->exchangeCode( $this->registration, 'code-1', 'https://host.example/callback' );
+
+		expect( $connection->handle )->toBe( '@jacob@mastodon.example' );
+	} );
+
+	it( 'reads the account domain from the v2 domain or the v1 uri', function ( array $instance, string $url, string $expected ): void {
+		expect( MastodonApi::accountDomain( $instance, $url ) )->toBe( $expected );
+	} )->with( [
+		'v2 domain'           => [ [ 'domain' => 'Example.com' ], 'https://social.example.com', 'example.com' ],
+		'v1 uri'              => [ [ 'uri' => 'example.com' ], 'https://social.example.com', 'example.com' ],
+		'v1 uri with scheme'  => [ [ 'uri' => 'https://example.com/' ], 'https://social.example.com', 'example.com' ],
+		'same host'           => [ [ 'domain' => 'mastodon.example' ], 'https://mastodon.example', 'mastodon.example' ],
+		'unrelated domain'    => [ [ 'domain' => 'mastodon.social' ], 'https://social.example.com', 'social.example.com' ],
+		'lookalike suffix'    => [ [ 'domain' => 'ample.com' ], 'https://social.example.com', 'social.example.com' ],
+		'not a hostname'      => [ [ 'domain' => 'exa mple.com' ], 'https://social.example.com', 'social.example.com' ],
+		'missing'             => [ [], 'https://social.example.com', 'social.example.com' ],
+	] );
+
 	it( 'never assumes HEIC, HEIF or AVIF when the instance does not list them', function (): void {
 		$limits = MastodonApi::extractLimits( [ 'configuration' => [ 'media_attachments' => [ 'supported_mime_types' => [ 'image/jpeg', 'image/png' ] ] ] ] );
 
