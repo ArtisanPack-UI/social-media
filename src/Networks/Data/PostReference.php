@@ -32,7 +32,7 @@ final readonly class PostReference
 	 * @since 1.0.0
 	 *
 	 * @param  string                     $id    The network's post id.
-	 * @param  string|null                $url   The post's public URL.
+	 * @param  string|null                $url   The post's public http(s) URL, or null. The publisher drops any other scheme before storing it as `external_url`.
 	 * @param  array<string, scalar>      $meta  Extra identifiers the network needs.
 	 */
 	public function __construct(
