@@ -319,3 +319,19 @@ it( 'returns a segment that is already published without throwing or announcing 
 	Event::assertDispatchedTimes( SegmentPublished::class, 1 );
 	Event::assertDispatchedTimes( TargetPublished::class, 1 );
 } );
+
+it( 'stores a published segment\'s URL only when it is an http(s) URL', function ( ?string $url, ?string $stored ): void {
+	$segment   = publishingTarget()->segments()->firstOrFail();
+	$publisher = app( SocialPublisher::class );
+	$publisher->startSegment( $segment );
+
+	$publisher->segmentPublished( $segment, new PublishedPost( new PostReference( '1', $url ), CarbonImmutable::now( 'UTC' ) ) );
+
+	expect( $segment->fresh()->external_url )->toBe( $stored );
+} )->with( [
+	'javascript' => [ 'javascript:alert(1)', null ],
+	'data'       => [ 'data:text/html,hi', null ],
+	'relative'   => [ '/posts/1', null ],
+	'https'      => [ 'https://example.test/posts/1', 'https://example.test/posts/1' ],
+	'none'       => [ null, null ],
+] );

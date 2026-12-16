@@ -163,7 +163,7 @@ Each segment gets a UUIDv7 `idempotency_key` when it's created. Changing the key
 | `status` | `SegmentStatus` | Defaults to `pending`. |
 | `first_attempted_at` | `CarbonImmutable\|null` | When the segment was first sent. Never changes after that. |
 | `external_post_id` | `string\|null` | The post's id on the network. |
-| `external_url` | `string\|null` | The post's public URL. |
+| `external_url` | `string\|null` | The post's public URL. Only an absolute http(s) URL is stored; anything else the network returns, such as a `javascript:` URL from a hostile server, is stored as null. |
 | `external_meta` | `array\|null` | Network extras, such as a Bluesky post's `cid`. |
 | `published_at` | `CarbonImmutable\|null` | |
 | `created_at`, `updated_at` | `CarbonImmutable\|null` | |

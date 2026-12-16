@@ -33,6 +33,7 @@ use ArtisanPackUI\SocialMedia\Events\TargetSkipped;
 use ArtisanPackUI\SocialMedia\Exceptions\IllegalTransitionException;
 use ArtisanPackUI\SocialMedia\Jobs\PublishSocialPost;
 use ArtisanPackUI\SocialMedia\Jobs\PublishToTarget;
+use ArtisanPackUI\SocialMedia\Models\SocialAccount;
 use ArtisanPackUI\SocialMedia\Models\SocialPost;
 use ArtisanPackUI\SocialMedia\Models\SocialPostSegment;
 use ArtisanPackUI\SocialMedia\Models\SocialPostTarget;
@@ -762,6 +763,10 @@ class SocialPublisher
 	 * includes a target the reaper returned to `pending` while this send was
 	 * still running.
 	 *
+	 * The network's URL is stored only when it's an absolute http(s) URL, so
+	 * a driver can never hand a `javascript:` link to a host's "View post"
+	 * button.
+	 *
 	 * Idempotent: a segment that is already `published`, as when a send the
 	 * reaper gave up on and its de-duplicated re-send both land, is returned
 	 * as stored, and nothing fires again. The target row is locked before the
@@ -793,7 +798,7 @@ class SocialPublisher
 					return [
 						'status'           => SegmentStatus::Published,
 						'external_post_id' => $published->reference->id,
-						'external_url'     => $published->reference->url,
+						'external_url'     => SocialAccount::webUrl( $published->reference->url ),
 						'external_meta'    => [] === $published->reference->meta ? null : $published->reference->meta,
 						'published_at'     => $published->publishedAt,
 					];
