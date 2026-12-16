@@ -200,7 +200,7 @@ class BlueskyLinkCards
 
 		$document = new DOMDocument();
 		$previous = libxml_use_internal_errors( true );
-		$loaded   = $document->loadHTML( '<?xml encoding="UTF-8">' . $response->body(), LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
+		$loaded   = $document->loadHTML( '<?xml encoding="UTF-8">' . $this->utf8Body( $response->body(), $type ), LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
 
 		libxml_clear_errors();
 		libxml_use_internal_errors( $previous );
@@ -352,6 +352,54 @@ class BlueskyLinkCards
 		}
 
 		return in_array( $resolved->getScheme(), [ 'http', 'https' ], true ) ? (string) $resolved : null;
+	}
+
+	/**
+	 * Converts a page body to UTF-8 from the charset it declares.
+	 *
+	 * The charset comes from the `Content-Type` header, or else from a
+	 * `<meta charset>` or `<meta http-equiv="Content-Type">` tag in the first
+	 * 4 KB. A body with no charset, a UTF-8 one, or one PHP can't convert is
+	 * returned as it is.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string  $body         The response body.
+	 * @param  string  $contentType  The lowercased `Content-Type` header.
+	 *
+	 * @return string The body in UTF-8.
+	 */
+	protected function utf8Body( string $body, string $contentType ): string
+	{
+		$header = '/charset\s*=\s*["\']?\s*([A-Za-z0-9._:-]+)/i';
+		$meta   = '/<meta[^>]+?charset\s*=\s*["\']?\s*([A-Za-z0-9._:-]+)/i';
+
+		if ( 1 !== preg_match( $header, $contentType, $match ) && 1 !== preg_match( $meta, substr( $body, 0, 4096 ), $match ) ) {
+			return $body;
+		}
+
+		$charset = strtolower( $match[1] );
+		$charset = match ( $charset ) {
+			'shift_jis', 'shift-jis', 'sjis', 'x-sjis', 'ms_kanji', 'windows-31j', 'cp932'                       => 'SJIS-win',
+			'iso-8859-1', 'iso8859-1', 'latin1', 'l1', 'us-ascii', 'ascii', 'windows-1252', 'cp1252', 'x-cp1252' => 'Windows-1252',
+			'euc-kr', 'ks_c_5601-1987', 'windows-949', 'cp949'                                                   => 'UHC',
+			'gb2312', 'gbk', 'x-gbk', 'cp936', 'windows-936'                                                     => 'CP936',
+			'euc-jp', 'x-euc-jp'                                                                                 => 'eucJP-win',
+			'big5', 'big5-hkscs', 'x-x-big5'                                                                     => 'BIG-5',
+			default                                                                                              => $charset,
+		};
+
+		if ( in_array( $charset, [ 'utf-8', 'utf8' ], true ) ) {
+			return $body;
+		}
+
+		$known = array_map( 'strtolower', mb_list_encodings() );
+
+		if ( ! in_array( strtolower( $charset ), $known, true ) ) {
+			return $body;
+		}
+
+		return mb_convert_encoding( $body, 'UTF-8', $charset );
 	}
 
 	/**

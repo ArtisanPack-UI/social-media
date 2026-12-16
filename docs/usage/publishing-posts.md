@@ -70,7 +70,7 @@ Each network shows links in its own way, set by its capabilities:
 | Network | How links show | What the package sends |
 |---|---|---|
 | Mastodon | The server builds a preview from the first URL in the text. | Nothing extra. Put the URL in the text. |
-| Bluesky | A link card the client builds. | A card from the target's `link` and `link_preview`. With an empty `link_preview`, the package reads the page's Open Graph tags instead. |
+| Bluesky | A link card the client builds. | A card from the target's `link` and `link_preview`. With an empty `link_preview`, the package reads the page's Open Graph tags instead, converting them to UTF-8 from the charset the page declares. |
 | Tumblr | A native link block. | A link block from the target's `link` and `link_preview`. |
 
 The card always goes with the first segment of a thread. Bluesky can't show a card and images in the same post, so when the first segment has images the card is dropped, and validation reports `link_card_dropped`. That violation is the only one that doesn't block the post.

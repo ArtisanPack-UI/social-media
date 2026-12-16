@@ -7,6 +7,7 @@ use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyAuthPayload;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyCapabilities;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyClient;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyDriver;
+use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyLinkCards;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyRecordKey;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\TxtResolver;
 use ArtisanPackUI\SocialMedia\Networks\Contracts\SupportsThreads;
@@ -460,6 +461,19 @@ describe( 'link cards', function (): void {
 
 		Http::assertNotSent( fn ( Request $request ): bool => str_contains( $request->url(), 'news.example' ) );
 	} );
+
+	it( 'reads a page title in the charset the page declares', function ( string $body, string $contentType, string $title ): void {
+		Http::fake( [ 'news.example/*' => Http::response( $body, 200, [ 'Content-Type' => $contentType ] ) ] );
+
+		expect( app( BlueskyLinkCards::class )->page( 'https://news.example/a' )['title'] )->toBe( $title );
+	} )->with( [
+		'Shift_JIS header and meta' => [ fn () => mb_convert_encoding( '<html><head><meta charset="Shift_JIS"><title>日本語のタイトル</title></head></html>', 'SJIS', 'UTF-8' ), 'text/html; charset=Shift_JIS', '日本語のタイトル' ],
+		'Shift_JIS meta only'       => [ fn () => mb_convert_encoding( '<html><head><meta charset="Shift_JIS"><title>日本語のタイトル</title></head></html>', 'SJIS', 'UTF-8' ), 'text/html', '日本語のタイトル' ],
+		'Latin-1 http-equiv'        => [ fn () => mb_convert_encoding( '<html><head><meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1"><title>Café</title></head></html>', 'ISO-8859-1', 'UTF-8' ), 'text/html', 'Café' ],
+		'Latin-1 header'            => [ fn () => mb_convert_encoding( '<html><head><title>Café</title></head></html>', 'ISO-8859-1', 'UTF-8' ), 'text/html; charset=ISO-8859-1', 'Café' ],
+		'UTF-8 with no charset'     => [ fn () => '<html><head><title>Café 日本</title></head></html>', 'text/html', 'Café 日本' ],
+		'unknown charset'           => [ fn () => '<html><head><title>Plain</title></head></html>', 'text/html; charset=x-made-up', 'Plain' ],
+	] );
 
 	it( 'falls back to the page\'s Open Graph tags and image when there is no preview', function (): void {
 		$image = imageFixture( 1200, 630 );
