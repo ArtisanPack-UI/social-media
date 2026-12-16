@@ -69,14 +69,15 @@ All three networks accept a post with images and no text.
 
 When a target is sent, each image is resolved to a file and checked:
 
-- An image that already fits is uploaded as it is.
+- An image that already fits is uploaded at its original quality and size, but never with its metadata. EXIF and XMP blocks (GPS coordinates, camera serial numbers, capture times), IPTC data, JPEG comments, PNG text chunks and WebP `EXIF`/`XMP ` chunks are removed from a temporary copy without re-encoding, so location data never leaves your server. ICC color profiles are kept. A JPEG's EXIF orientation is kept in a minimal EXIF block that holds nothing else, so a turned photo still shows upright. GIFs carry no location metadata and are left alone.
 - One that's too large is scaled down to the pixel and per-side limits, then re-encoded in its own type, lowering JPEG and WebP quality before the size, until it fits.
 - A JPEG with an EXIF rotation is re-encoded upright, so it shows the same way everywhere. Re-encoded files carry no metadata.
+- A file whose structure is damaged in a way the metadata remover can't read is re-encoded instead, which drops its metadata too. Only when neither Imagick nor GD can handle the type is such a file uploaded unchanged.
 - Types are never converted. An image in a type the network doesn't accept is `media_type_unsupported`, and one that can't be made small enough is `media_too_large`. The type is read from the file itself.
 
 Imagick is used when it's installed and handles the type, otherwise GD. GD keeps only the first frame of an animated GIF, so animated GIFs over the limits need Imagick.
 
-If an image can't be used when the target is sent, for example because it was deleted, the target is skipped with a message and the other targets still go out. Temporary files are deleted once the send ends.
+If an image can't be used when the target is sent, for example because it was deleted, the target is skipped with a message and the other targets still go out. Temporary files are deleted once the send ends. Your resolver's own file is never modified.
 
 ## Check images before sending
 

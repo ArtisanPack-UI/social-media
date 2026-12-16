@@ -104,6 +104,6 @@ Pass null to `resolveMediaUsing()` to remove a runtime resolver and fall back to
 
 ## What happens to the images
 
-Before each upload, the package brings every image under the network's limits: file size, pixel count, longest side and GIF rules. It resizes and re-encodes in the same type with Imagick, or GD when Imagick isn't installed. It never converts one type to another. Rotated JPEGs come out upright, with their metadata removed.
+Before each upload, the package brings every image under the network's limits: file size, pixel count, longest side and GIF rules. It resizes and re-encodes in the same type with Imagick, or GD when Imagick isn't installed. It never converts one type to another. Rotated JPEGs come out upright. Every uploaded image goes without its EXIF, XMP, IPTC and text metadata, including one that already fits: its metadata is removed from a temporary copy without re-encoding, so GPS coordinates never leave your server. Your file is never modified.
 
 If the resolver returns null for an item, or an image can't be brought under the limits, the target is skipped with a message and nothing is sent to it. If the resolver throws, the job fails and the target stays `pending`, and the reaper in `social-media:publish-due` sends it again once the post has been stuck for `stale_minutes`. To catch problems while the post is still being written, check the images when it's saved, as [Adding images](../usage/adding-images.md) shows.

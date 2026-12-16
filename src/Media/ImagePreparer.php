@@ -26,7 +26,9 @@ use RuntimeException;
 /**
  * Brings an image under a network's byte and pixel ceilings before upload.
  *
- * An image that already fits is used as it is. One that doesn't is
+ * An image that already fits is used as it is, except that EXIF, XMP, IPTC
+ * and text metadata (GPS coordinates, camera serial numbers, captions) is
+ * removed without re-encoding (MetadataStripper). One that doesn't fit is
  * downscaled to the pixel and per-side limits, then re-encoded in its own
  * type, lowering the quality of JPEG and WebP first and the size after, until
  * the file fits. A JPEG with an EXIF rotation is re-encoded upright, so it
@@ -94,6 +96,15 @@ class ImagePreparer
 	protected array $engines;
 
 	/**
+	 * Removes metadata from images that already fit.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var MetadataStripper
+	 */
+	protected MetadataStripper $stripper;
+
+	/**
 	 * Creates the preparer.
 	 *
 	 * @since 1.0.0
@@ -102,7 +113,8 @@ class ImagePreparer
 	 */
 	public function __construct( ?array $engines = null )
 	{
-		$this->engines = $engines ?? [ new ImagickImageEngine(), new GdImageEngine() ];
+		$this->engines  = $engines ?? [ new ImagickImageEngine(), new GdImageEngine() ];
+		$this->stripper = new MetadataStripper();
 	}
 
 	/**
@@ -129,8 +141,9 @@ class ImagePreparer
 	/**
 	 * Prepares an image for a network.
 	 *
-	 * When the image is re-encoded, the result is a new temporary file, and the
-	 * caller deletes it after the upload. Otherwise it's the resolved file itself.
+	 * When the image is re-encoded or its metadata is removed, the result is a
+	 * new temporary file, and the caller deletes it after the upload. Otherwise
+	 * it's the resolved file itself.
 	 *
 	 * @since 1.0.0
 	 *
@@ -167,14 +180,18 @@ class ImagePreparer
 		$fits = $bytes <= $maxBytes && $this->fitScale( $width, $height, $pixels, $limits->maxDimension ) >= 1.0;
 
 		if ( $fits && ! $this->isRotated( $path, $mime ) ) {
-			return new PreparedMedia( $path, $mime, $altText, $width, $height, $bytes );
+			$stripped = $this->withoutMetadata( $path, $mime, $altText, $width, $height, $bytes );
+
+			if ( null !== $stripped ) {
+				return $stripped;
+			}
 		}
 
 		$engine = $this->engineFor( $mime );
 
 		if ( null === $engine ) {
 			if ( $fits ) {
-				return new PreparedMedia( $path, $mime, $altText, $width, $height, $bytes );
+				return $this->withoutMetadata( $path, $mime, $altText, $width, $height, $bytes ) ?? new PreparedMedia( $path, $mime, $altText, $width, $height, $bytes );
 			}
 
 			throw MediaPreparationException::make( Violation::MEDIA_TOO_LARGE, limit: $maxBytes, actual: $bytes );
@@ -189,7 +206,7 @@ class ImagePreparer
 		try {
 			if ( $image->animated() && ! $engine->keepsAnimation() ) {
 				if ( $fits ) {
-					return new PreparedMedia( $path, $mime, $altText, $width, $height, $bytes );
+					return $this->withoutMetadata( $path, $mime, $altText, $width, $height, $bytes ) ?? new PreparedMedia( $path, $mime, $altText, $width, $height, $bytes );
 				}
 
 				throw MediaPreparationException::make( Violation::MEDIA_TOO_LARGE, limit: $maxBytes, actual: $bytes );
@@ -199,6 +216,53 @@ class ImagePreparer
 		} finally {
 			$image->close();
 		}
+	}
+
+	/**
+	 * Copies an image that already fits without its EXIF, XMP and text metadata.
+	 *
+	 * The metadata is removed without re-encoding (MetadataStripper), so the
+	 * image keeps its quality and dimensions, and location data never leaves
+	 * the server.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string       $path     The file.
+	 * @param  string       $mime     Its type.
+	 * @param  string|null  $altText  The alt text.
+	 * @param  int          $width    Its width.
+	 * @param  int          $height   Its height.
+	 * @param  int          $bytes    Its size.
+	 *
+	 * @return PreparedMedia|null The file itself when it carries no metadata, a new temporary file without it, or null when its structure can't be read and it has to be re-encoded instead.
+	 */
+	protected function withoutMetadata( string $path, string $mime, ?string $altText, int $width, int $height, int $bytes ): ?PreparedMedia
+	{
+		$contents = @file_get_contents( $path );
+
+		if ( ! is_string( $contents ) ) {
+			return null;
+		}
+
+		try {
+			$stripped = $this->stripper->strip( $contents, $mime );
+		} catch ( RuntimeException ) {
+			return null;
+		}
+
+		if ( null === $stripped ) {
+			return new PreparedMedia( $path, $mime, $altText, $width, $height, $bytes );
+		}
+
+		$output = $this->temporaryFile();
+
+		if ( false === @file_put_contents( $output, $stripped ) ) {
+			@unlink( $output );
+
+			return null;
+		}
+
+		return new PreparedMedia( $output, $mime, $altText, $width, $height, strlen( $stripped ) );
 	}
 
 	/**

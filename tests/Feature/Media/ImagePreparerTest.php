@@ -97,6 +97,76 @@ function withExifOrientation( string $path, int $orientation ): string
 	return $path;
 }
 
+/**
+ * Adds an EXIF block with GPS coordinates (and an optional orientation) to a JPEG, in place.
+ *
+ * @param  string    $path         The JPEG.
+ * @param  int|null  $orientation  The EXIF orientation, 1 to 8, or null for none.
+ *
+ * @return string The path.
+ */
+function withGpsExif( string $path, ?int $orientation = null ): string
+{
+	$entries   = null === $orientation ? 1 : 2;
+	$gpsOffset = 8 + 2 + 12 * $entries + 4;
+	$ifd0      = pack( 'n', $entries )
+		. ( null === $orientation ? '' : pack( 'nnNnn', 0x0112, 3, 1, $orientation, 0 ) )
+		. pack( 'nnNN', 0x8825, 4, 1, $gpsOffset )
+		. pack( 'N', 0 );
+	$gps       = pack( 'n', 2 )
+		. pack( 'nnN', 0x0001, 2, 2 ) . "N\0\0\0"
+		. pack( 'nnNN', 0x0002, 5, 3, $gpsOffset + 2 + 24 + 4 )
+		. pack( 'N', 0 )
+		. pack( 'NNNNNN', 40, 1, 26, 1, 46, 1 );
+	$app1      = "Exif\0\0MM" . pack( 'n', 42 ) . pack( 'N', 8 ) . $ifd0 . $gps;
+	$jpeg      = (string) file_get_contents( $path );
+
+	file_put_contents( $path, substr( $jpeg, 0, 2 ) . "\xFF\xE1" . pack( 'n', strlen( $app1 ) + 2 ) . $app1 . substr( $jpeg, 2 ) );
+
+	return $path;
+}
+
+/**
+ * Removes the comment segment GD writes into its JPEGs, in place, so the fixture carries no metadata at all.
+ *
+ * @param  string  $path  The JPEG.
+ *
+ * @return string The path.
+ */
+function withoutJpegComment( string $path ): string
+{
+	$jpeg   = (string) file_get_contents( $path );
+	$offset = strpos( $jpeg, "\xFF\xFE" );
+
+	if ( false !== $offset ) {
+		$length = unpack( 'n', $jpeg, $offset + 2 )[1];
+		$jpeg   = substr( $jpeg, 0, $offset ) . substr( $jpeg, $offset + 2 + $length );
+
+		file_put_contents( $path, $jpeg );
+	}
+
+	return $path;
+}
+
+/**
+ * Adds a chunk to a PNG, just before its IEND chunk, in place.
+ *
+ * @param  string  $path  The PNG.
+ * @param  string  $type  The chunk type.
+ * @param  string  $data  The chunk data.
+ *
+ * @return string The path.
+ */
+function withPngChunk( string $path, string $type, string $data ): string
+{
+	$png = (string) file_get_contents( $path );
+	$end = strrpos( $png, 'IEND' ) - 4;
+
+	file_put_contents( $path, substr( $png, 0, $end ) . pack( 'N', strlen( $data ) ) . $type . $data . pack( 'N', crc32( $type . $data ) ) . substr( $png, $end ) );
+
+	return $path;
+}
+
 dataset( 'engines', [ 'gd', 'imagick' ] );
 
 it( 'uses an image that already fits as it is', function (): void {
@@ -247,8 +317,8 @@ it( 're-encodes a rotated JPEG upright, without its metadata', function ( string
 	unlink( $prepared->path );
 } )->with( 'engines' );
 
-it( 'uses an upright JPEG that fits as it is', function (): void {
-	$path = imageFixture( 20, 10, 'image/jpeg' );
+it( 'uses an upright JPEG that fits and carries no metadata as it is', function (): void {
+	$path = withoutJpegComment( imageFixture( 20, 10, 'image/jpeg' ) );
 
 	expect( ( new ImagePreparer() )->prepare( resolvedFixture( $path ), limits() )->path )->toBe( $path );
 } );
@@ -355,4 +425,120 @@ it( 'reads the type from the file, even when the resolver reports a generic one'
 	$png = imageFixture( 10, 10 );
 
 	expect( ( new ImagePreparer() )->prepare( resolvedFixture( $png, mime: 'application/octet-stream' ), limits() )->mime )->toBe( 'image/png' );
+} );
+
+it( 'strips EXIF GPS data from a fitting JPEG without re-encoding it', function (): void {
+	if ( ! function_exists( 'exif_read_data' ) ) {
+		test()->markTestSkipped( 'The exif extension isn\'t installed.' );
+	}
+
+	$path     = withGpsExif( imageFixture( 64, 48, 'image/jpeg', noisy: true ) );
+	$original = (string) file_get_contents( $path );
+
+	expect( exif_read_data( $path ) )->toHaveKey( 'GPSLatitude' );
+
+	$prepared = ( new ImagePreparer() )->prepare( resolvedFixture( $path ), limits() );
+	$stripped = (string) file_get_contents( $prepared->path );
+	$exif     = @exif_read_data( $prepared->path );
+
+	expect( $prepared )
+		->path->not->toBe( $path )
+		->mime->toBe( 'image/jpeg' )
+		->width->toBe( 64 )
+		->height->toBe( 48 )
+		->bytes->toBe( strlen( $stripped ) )
+		->and( is_array( $exif ) ? $exif : [] )->not->toHaveKey( 'GPSLatitude' )
+		->and( $stripped )->not->toContain( 'Exif' )
+		->and( $stripped )->not->toContain( 'CREATOR' )
+		->and( array_slice( getimagesize( $prepared->path ), 0, 2 ) )->toBe( [ 64, 48 ] )
+		->and( substr( $stripped, (int) strpos( $stripped, "\xFF\xDA" ) ) )->toBe( substr( $original, (int) strpos( $original, "\xFF\xDA" ) ) );
+
+	unlink( $prepared->path );
+} );
+
+it( 'keeps only the orientation of a turned JPEG it can\'t re-encode', function (): void {
+	if ( ! function_exists( 'exif_read_data' ) ) {
+		test()->markTestSkipped( 'The exif extension isn\'t installed.' );
+	}
+
+	$path     = withGpsExif( imageFixture( 64, 48, 'image/jpeg' ), orientation: 6 );
+	$prepared = ( new ImagePreparer( [] ) )->prepare( resolvedFixture( $path ), limits() );
+	$exif     = exif_read_data( $prepared->path );
+
+	expect( $prepared->path )->not->toBe( $path )
+		->and( $exif['Orientation'] ?? null )->toBe( 6 )
+		->and( $exif )->not->toHaveKey( 'GPSLatitude' );
+
+	unlink( $prepared->path );
+} );
+
+it( 'strips text chunks from a fitting PNG without re-encoding it', function (): void {
+	$path     = withPngChunk( withPngChunk( imageFixture( 40, 20 ), 'tEXt', "Comment\0Taken at home" ), 'eXIf', 'MM' . pack( 'n', 42 ) . pack( 'N', 8 ) );
+	$prepared = ( new ImagePreparer() )->prepare( resolvedFixture( $path ), limits() );
+	$stripped = (string) file_get_contents( $prepared->path );
+
+	expect( $prepared )
+		->path->not->toBe( $path )
+		->width->toBe( 40 )
+		->height->toBe( 20 )
+		->and( $stripped )->not->toContain( 'tEXt' )
+		->and( $stripped )->not->toContain( 'eXIf' )
+		->and( $stripped )->toContain( 'IDAT' )
+		->and( array_slice( getimagesize( $prepared->path ), 0, 2 ) )->toBe( [ 40, 20 ] );
+
+	unlink( $prepared->path );
+} );
+
+it( 'strips EXIF and XMP chunks from a fitting WebP and clears their flags', function (): void {
+	if ( ! function_exists( 'imagewebp' ) ) {
+		test()->markTestSkipped( 'GD can\'t write WebP here.' );
+	}
+
+	$canvas = imagecreatetruecolor( 30, 20 );
+
+	ob_start();
+	imagewebp( $canvas, null, 80 );
+	$simple = (string) ob_get_clean();
+
+	$chunk  = static fn ( string $type, string $data ): string => $type . pack( 'V', strlen( $data ) ) . $data . ( strlen( $data ) % 2 ? "\0" : '' );
+	$size   = substr( pack( 'V', 29 ), 0, 3 ) . substr( pack( 'V', 19 ), 0, 3 );
+	$body   = $chunk( 'VP8X', chr( 0x08 | 0x04 ) . "\0\0\0" . $size ) . substr( $simple, 12 ) . $chunk( 'EXIF', 'MM' . pack( 'n', 42 ) . pack( 'N', 8 ) . 'GPS' ) . $chunk( 'XMP ', '<x:xmpmeta/>' );
+	$path   = fixturePath( 'RIFF' . pack( 'V', 4 + strlen( $body ) ) . 'WEBP' . $body );
+
+	$prepared = ( new ImagePreparer() )->prepare( resolvedFixture( $path ), limits() );
+	$stripped = (string) file_get_contents( $prepared->path );
+
+	expect( $prepared->path )->not->toBe( $path )
+		->and( $stripped )->not->toContain( 'EXIF' )
+		->and( $stripped )->not->toContain( 'xmpmeta' )
+		->and( ord( $stripped[20] ) & ( 0x08 | 0x04 ) )->toBe( 0 )
+		->and( unpack( 'V', $stripped, 4 )[1] )->toBe( strlen( $stripped ) - 8 )
+		->and( array_slice( getimagesize( $prepared->path ), 0, 2 ) )->toBe( [ 30, 20 ] );
+
+	unlink( $prepared->path );
+} );
+
+it( 'leaves a GIF that fits as it is', function (): void {
+	$path = imageFixture( 20, 20, 'image/gif' );
+
+	expect( ( new ImagePreparer() )->prepare( resolvedFixture( $path ), limits() )->path )->toBe( $path );
+} );
+
+it( 're-encodes a fitting JPEG whose segments it can\'t read, so its metadata still goes', function (): void {
+	if ( ! function_exists( 'exif_read_data' ) ) {
+		test()->markTestSkipped( 'The exif extension isn\'t installed.' );
+	}
+
+	$path = withGpsExif( imageFixture( 64, 48, 'image/jpeg' ) );
+	$jpeg = (string) file_get_contents( $path );
+
+	file_put_contents( $path, substr( $jpeg, 0, -2 ) );
+
+	$prepared = ( new ImagePreparer() )->prepare( resolvedFixture( $path ), limits() );
+	$exif     = @exif_read_data( $prepared->path );
+
+	expect( $prepared->path )->not->toBe( $path )
+		->and( is_array( $exif ) ? $exif : [] )->not->toHaveKey( 'GPSLatitude' );
+
+	unlink( $prepared->path );
 } );

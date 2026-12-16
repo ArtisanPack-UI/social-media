@@ -174,6 +174,14 @@ class LibraryMediaResolver implements MediaResolver
 
 The constructor takes the properties in that order, with the same defaults.
 
+The package never modifies the file at `path`. Before upload it reads the real type and dimensions from the file, then uploads either the file itself or a temporary copy, which it deletes when the send ends:
+
+- an image that fits and carries no metadata is uploaded as it is;
+- an image that fits but carries EXIF, XMP, IPTC or text metadata is copied without that metadata and without re-encoding (a JPEG's orientation is kept);
+- an image over the network's limits, or a JPEG with an EXIF rotation, is re-encoded, which drops all metadata.
+
+See [Adding images](../usage/adding-images.md#how-images-are-prepared).
+
 ### Registering a resolver at runtime
 
 `SocialMedia::resolveMediaUsing( Closure|MediaResolver|null $resolver )` registers the resolver for the rest of the request or worker process, ahead of the config. A closure takes the media id and returns `ResolvedMedia` or null. Null removes the runtime resolver. See the [facade reference](facade.md).
