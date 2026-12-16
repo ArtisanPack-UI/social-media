@@ -19,6 +19,7 @@ A social media publishing engine for Laravel. It connects Mastodon, Bluesky and 
 - Account health checks, token refresh and follower and engagement metrics, kept in your database.
 - A publishing gate that stops a staging copy of your site from posting to real accounts.
 - `FakeSocialNetwork` for testing your application without HTTP calls.
+- Messages translated into nine languages, each overridable from your app. See [Translations](installation/translations.md).
 
 ## Requirements
 
@@ -37,7 +38,7 @@ php artisan migrate
 ## Next steps
 
 - [Getting started](getting-started.md): publish a first post in five minutes, with no network account.
-- [Installation](installation.md): configuration, the queue and scheduler, media and the publishing gate.
+- [Installation](installation.md): configuration, translations, the queue and scheduler, media and the publishing gate.
 - [Usage](usage.md): guides for connecting accounts, publishing, scheduling and metrics.
 - [Reliability](reliability.md): how retries, idempotency and recovery keep posts from being lost or doubled.
 - [Reference](reference.md): configuration, commands, events, models and every public class.

@@ -31,7 +31,7 @@ The models are `ArtisanPackUI\SocialMedia\Models\*` and the enums are `ArtisanPa
 | `auth` | `AuthPayload\|null` | The network's credentials, encrypted at rest. Null when they can't be decrypted, such as after an `APP_KEY` rotation without `APP_PREVIOUS_KEYS`, and after `disconnect()` cleared them. Hidden from serialization. Fillable. |
 | `credential_key` | `string` | Identifies the grant behind the credentials, set from `auth`. Accounts that share a grant (such as several Tumblr blogs from one login) share a key, so they're refreshed and revoked once. |
 | `status` | `AccountStatus` | Defaults to `connected`. |
-| `status_message` | `string\|null` | Why the account needs attention, ready to display. |
+| `status_message` | `string\|null` | Why the account needs attention, ready to display. Translated once, in the locale active when it was written. See [Translations](../installation/translations.md#stored-messages-use-the-jobs-locale). |
 | `metadata` | `array\|null` | Network extras, such as a Mastodon server's limits in `instance_limits`. Fillable. |
 | `connected_at` | `CarbonImmutable` | When the account was last connected. |
 | `last_verified_at` | `CarbonImmutable\|null` | When its credentials were last checked. |
@@ -122,7 +122,7 @@ See [Publishing posts](../usage/publishing-posts.md).
 | `link` | `string\|null` | The link to share. Fillable. |
 | `link_preview` | `array\|null` | `title`, `description` and `image_media_id` for the link card. Fillable. |
 | `status` | `TargetStatus` | Defaults to `pending`. |
-| `error` | `string\|null` | Why it failed or was skipped, ready to display. |
+| `error` | `string\|null` | Why it failed or was skipped, ready to display. Translated once, in the queue worker's locale. See [Translations](../installation/translations.md#stored-messages-use-the-jobs-locale). |
 | `error_kind` | `TargetErrorKind\|null` | Why it failed. |
 | `attempts` | `int` | Send attempts in the current round. Rate-limited attempts don't count. |
 | `publishing_started_at` | `CarbonImmutable\|null` | When the current send claimed the target. |

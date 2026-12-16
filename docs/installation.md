@@ -43,11 +43,18 @@ To customize the migrations, publish them too:
 php artisan vendor:publish --tag=social-media-migrations
 ```
 
+To override any of the package's translated strings, publish its language files. See [Translations](installation/translations.md).
+
+```bash
+php artisan vendor:publish --tag=social-media-lang
+```
+
 ## Set up the package
 
 Each of these pages covers one part of the setup:
 
 - [Configuration](installation/configuration.md): the settings you're most likely to change, and the environment variables for them.
+- [Translations](installation/translations.md): the shipped languages, how to override a string, and which locale stored messages use.
 - [Queue and scheduler](installation/queue-and-scheduler.md): the worker, the cache store, the four scheduled commands and how to check they're running. Scheduled posts don't go out without these.
 - [Media resolver](installation/media-resolver.md): connect the package to your media library so posts can carry images.
 - [Publishing gate](installation/publishing-gate.md): stop a staging or cloned copy of your site from posting to real accounts.

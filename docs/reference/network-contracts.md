@@ -281,7 +281,7 @@ $text = new TextLimits( counter: AcmeTextCounter::class, unit: TextUnit::Graphem
 
 `ArtisanPackUI\SocialMedia\Networks\Capabilities\Violation` · `final readonly` · implements `JsonSerializable`
 
-One way content breaks a network's limits. The code is a stable string to switch on; the message is translated and ready to display.
+One way content breaks a network's limits. The code is a stable string to switch on; the message is translated in the locale active when it was created. See [Translations](../installation/translations.md).
 
 **Since:** 1.0.0
 

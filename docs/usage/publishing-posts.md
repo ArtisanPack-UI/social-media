@@ -168,7 +168,7 @@ Once every target has finished, the post rolls up to its outcome:
 | `partial` | Some segments published, and some targets failed or were skipped. A half-sent thread counts here. |
 | `failed` | No segment published on any target. |
 
-Each target ends as `published`, `failed` or `skipped`. A failed target's `error` holds a message ready to display, and `error_kind` says why it failed:
+Each target ends as `published`, `failed` or `skipped`. A failed target's `error` holds a message ready to display, translated in the queue worker's locale (see [Translations](../installation/translations.md#stored-messages-use-the-jobs-locale)), and `error_kind` says why it failed:
 
 | `error_kind` | Meaning |
 |---|---|
