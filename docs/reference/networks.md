@@ -67,7 +67,7 @@ Stateless helpers for connecting a Mastodon account with OAuth. Your app owns th
 | `normalizeInstanceUrl( string $input )` | `string` | Normalizes an instance an admin typed, a bare host or a URL, to `https://host` (with a port when it isn't the default). Throws `RejectedException`, with a message safe to show, when it isn't usable. Needs DNS. |
 | `registerApp( string $instanceUrl, string $clientName, array $redirectUris, ?string $website = null, array $scopes = self::DEFAULT_SCOPES )` | [`MastodonAppRegistration`](#mastodonappregistration) | Registers an app with `POST /api/v1/apps`. Store the result, once per instance. Throws `InvalidArgumentException` with no redirect URI, `RejectedException` when the instance refuses. |
 | `authorizeUrl( MastodonAppRegistration $app, string $redirectUri, string $state, ?string $codeChallenge = null )` | `string` | The authorization URL. `$codeChallenge` is a PKCE S256 challenge, for Mastodon 4.3 and later. Throws `InvalidArgumentException` when the redirect URI isn't registered. |
-| `exchangeCode( MastodonAppRegistration $app, string $code, string $redirectUri, ?string $codeVerifier = null )` | `ConnectedAccount` | Exchanges the code for a token, then reads the account and the instance's limits (into `metadata.instance_limits`). Revokes the token if a read fails. Throws `AuthenticationException` or `RejectedException` when the instance refuses. |
+| `exchangeCode( MastodonAppRegistration $app, string $code, string $redirectUri, ?string $codeVerifier = null )` | `ConnectedAccount` | Exchanges the code for a token, then reads the account and the instance's limits (into `metadata.instance_limits`). The handle uses the instance's account domain when the API is served from a subdomain of it. Revokes the token if a read fails. Throws `AuthenticationException` or `RejectedException` when the instance refuses. |
 | `revoke( MastodonAppRegistration $app, string $accessToken )` | `void` | Revokes a token with `POST /oauth/revoke`. A token that's already revoked isn't an error. Throws `RejectedException` when the instance refuses. |
 | `registrationFor( MastodonAuthPayload $auth )` | `MastodonAppRegistration` | The registration a stored payload was issued by. Its redirect URIs are unknown, so it can only revoke. Throws `InvalidArgumentException` when the payload's instance URL isn't an http(s) origin. |
 
@@ -168,7 +168,7 @@ Publishes to, reads from and deletes on one Mastodon account. Implements `Networ
 | `delete( PostReference $post )` | `void` | Deletes a status. One that's already gone counts as deleted. |
 | `fetchAccountMetrics()` | `AccountMetrics` | Followers, following and status count. |
 | `fetchPostMetrics( array $posts )` | `array<array-key, PostMetrics>` | Favourites, boosts, replies and quotes, keyed by status id. Batched on Mastodon 4.3 and later, one status at a time otherwise. Deleted or hidden statuses are left out. Numeric ids become int keys, so look metrics up by id. |
-| `verifyAuth()` | `AccountProfile` | Proves the token works and returns the profile, with the instance's current limits in `metadata.instance_limits`. |
+| `verifyAuth()` | `AccountProfile` | Proves the token works and returns the profile, with the instance's current limits in `metadata.instance_limits`. The handle uses the instance's account domain when the API is served from a subdomain of it. |
 | `refreshAuth()` | `AuthPayload` | Returns the stored payload unchanged. |
 | `idempotency()` | `IdempotencyGuarantee` | One hour. |
 

@@ -224,9 +224,10 @@ class MastodonClient implements NetworkClient, SupportsThreads
 	 */
 	public function verifyAuth(): AccountProfile
 	{
-		$auth    = $this->auth( 'verifyAuth' );
-		$account = $this->verifyCredentials( $auth, 'verifyAuth' );
-		$profile = MastodonProfile::fromAccount( $account, $auth->instanceUrl, 'verifyAuth' );
+		$auth     = $this->auth( 'verifyAuth' );
+		$account  = $this->verifyCredentials( $auth, 'verifyAuth' );
+		$instance = $this->api->instance( $auth->instanceUrl, $auth->accessToken );
+		$profile  = MastodonProfile::fromAccount( $account, $auth->instanceUrl, 'verifyAuth', MastodonApi::accountDomain( $instance, $auth->instanceUrl ) );
 
 		return new AccountProfile(
 			externalId: $profile->externalId,
@@ -234,7 +235,7 @@ class MastodonClient implements NetworkClient, SupportsThreads
 			displayName: $profile->displayName,
 			avatarUrl: $profile->avatarUrl,
 			profileUrl: $profile->profileUrl,
-			metadata: [ 'instance_limits' => $this->api->instanceLimits( $auth->instanceUrl, $auth->accessToken ) ],
+			metadata: [ 'instance_limits' => MastodonApi::extractLimits( $instance ) ],
 		);
 	}
 

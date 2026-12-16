@@ -622,6 +622,21 @@ describe( 'other operations', function (): void {
 			->and( $profile->metadata )->toBe( [ 'instance_limits' => [ 'max_characters' => 1000 ] ] );
 	} );
 
+	it( 'builds the verified handle from the instance domain on split-domain instances', function (): void {
+		$this->app->instance( HostResolver::class, new StaticHostResolver( [ 'social.example.com' => [ '203.0.114.11' ] ] ) );
+
+		Http::fake( [
+			'social.example.com/api/v1/accounts/verify_credentials' => Http::response( [ 'id' => '109', 'username' => 'jacob' ] ),
+			'social.example.com/api/v2/instance'                    => Http::response( [ 'domain' => 'example.com' ] ),
+		] );
+
+		$account = ( $this->account )( [ 'external_id' => '109@social.example.com', 'instance_url' => 'https://social.example.com' ], new MastodonAuthPayload( 'https://social.example.com', '109', 'c', 's', 't' ) );
+		$profile = ( $this->client )( $account )->verifyAuth();
+
+		expect( $profile->handle )->toBe( '@jacob@example.com' )
+			->and( $profile->externalId )->toBe( '109@social.example.com' );
+	} );
+
 	it( 'returns the stored payload unchanged on refresh, since tokens do not expire', function (): void {
 		Http::fake();
 
