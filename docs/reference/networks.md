@@ -231,13 +231,13 @@ Stateless helpers for connecting a Bluesky account with an app password. The acc
 |---|---|---|
 | `resolveHandle( string $handle )` | [`BlueskyIdentity`](#blueskyidentity) | Resolves a handle, with or without `@`, to its DID and PDS, verified both ways. Throws `RejectedException` when it doesn't resolve or isn't claimed by its DID. |
 | `createSession( string $identifier, string $appPassword )` | `ConnectedAccount` | Signs in with a handle or DID and an app password, then reads the profile. The external id is the DID, and `metadata` holds `did` and `pds_url`. |
-| `refreshSession( BlueskyAuthPayload $auth )` | `BlueskyAuthPayload` | Exchanges the refresh JWT for a new session. The old refresh JWT is spent, so store the result. Throws `AuthenticationException` when the refresh JWT is expired or revoked, `RejectedException` otherwise. |
+| `refreshSession( BlueskyAuthPayload $auth )` | `BlueskyAuthPayload` | Exchanges the refresh JWT for a new session. The old refresh JWT is spent, so store the result. Throws `AuthenticationException` when the refresh JWT is expired or revoked, or the PDS reports the account as not active (`context['xrpc_error']` is `AccountInactive`), `RejectedException` otherwise. |
 | `deleteSession( BlueskyAuthPayload $auth )` | `bool` | Ends a session. `false` when there was no session or the PDS refused its credentials. Throws `RejectedException` for other refusals. |
-| `startSession( BlueskyIdentity $identity, string $appPassword, string $operation )` | `BlueskyAuthPayload` | Creates a session on a resolved identity's PDS. `$operation` names the call in exceptions. `createSession()` uses it; you normally won't. Throws `AuthenticationException` when the PDS refuses, `RejectedException` when the session is for another account or wasn't made with an app password. |
+| `startSession( BlueskyIdentity $identity, string $appPassword, string $operation )` | `BlueskyAuthPayload` | Creates a session on a resolved identity's PDS. `$operation` names the call in exceptions. `createSession()` uses it; you normally won't. Throws `AuthenticationException` when the PDS refuses or reports the account as not active, `RejectedException` when the session is for another account or wasn't made with an app password. |
 
 `createSession()` throws:
 
-- `AuthenticationException` when the PDS refuses the credentials.
+- `AuthenticationException` when the PDS refuses the credentials, or reports the account as deactivated, suspended or taken down.
 - `RateLimitedException` when the PDS is limiting sign-ins.
 - `RejectedException` when the identifier can't be resolved, or the password isn't an app password. The message is safe to show.
 
@@ -346,8 +346,8 @@ Posts are written under a record key derived from the segment's idempotency key,
 | `delete( PostReference $post )` | `void` | Deletes a post. One that's already gone counts as deleted. |
 | `fetchAccountMetrics()` | `AccountMetrics` | Followers, following and post count. |
 | `fetchPostMetrics( array $posts )` | `array<string, PostMetrics>` | Likes, reposts, replies and quotes, keyed by AT-URI, 25 posts a call. Deleted or hidden posts are left out. |
-| `verifyAuth()` | `AccountProfile` | Proves the session works. `metadata` holds the DID and PDS URL. |
-| `refreshAuth()` | `AuthPayload` | Refreshes the session, or starts one from the stored app password when the refresh JWT has lapsed, following a PDS move for `did:plc` only. Store the result: the old refresh JWT is spent. |
+| `verifyAuth()` | `AccountProfile` | Proves the session works. `metadata` holds the DID and PDS URL. Throws `AuthenticationException` when the PDS reports the account as not active. |
+| `refreshAuth()` | `AuthPayload` | Refreshes the session, or starts one from the stored app password when the refresh JWT has lapsed or the PDS reports the account as not active, following a PDS move for `did:plc` only. Store the result: the old refresh JWT is spent. |
 | `idempotency()` | `IdempotencyGuarantee` | Permanent. |
 
 ### BlueskyCapabilities

@@ -418,6 +418,19 @@ describe( 'publishing', function (): void {
 
 		Http::assertNothingSent();
 	} );
+
+	it( 'explains a UUIDv4 key in a translatable message', function (): void {
+		Http::fake();
+
+		$exception = ( $this->failure )( fn () => ( $this->client )()->publish( new PublishRequest( (string) Str::uuid(), 'Hello' ) ) );
+
+		expect( $exception )->toBeInstanceOf( RejectedException::class )
+			->and( $exception->retryable )->toBeFalse()
+			->and( $exception->getMessage() )->toBe( __( 'The post could not be given a Bluesky record key. Its idempotency key must be a UUIDv7.' ) )
+			->and( $exception->getPrevious() )->toBeInstanceOf( InvalidArgumentException::class );
+
+		Http::assertNothingSent();
+	} );
 } );
 
 describe( 'link cards', function (): void {
@@ -723,6 +736,17 @@ describe( 'deleting and reading', function (): void {
 
 		expect( ( $this->failure )( fn () => ( $this->client )()->verifyAuth() ) )->toBeInstanceOf( AuthenticationException::class );
 	} );
+
+	it( 'refuses a session the PDS reports as not active', function (): void {
+		Http::fake( [ 'pds.example/xrpc/com.atproto.server.getSession' => Http::response( [ 'did' => Bluesky::DID, 'handle' => Bluesky::HANDLE, 'active' => false, 'status' => 'suspended' ] ) ] );
+
+		$exception = ( $this->failure )( fn () => ( $this->client )()->verifyAuth() );
+
+		expect( $exception )->toBeInstanceOf( AuthenticationException::class )
+			->and( $exception->context['xrpc_error'] )->toBe( 'AccountInactive' )
+			->and( $exception->context['status'] )->toBe( 'suspended' )
+			->and( $exception->getMessage() )->toBe( __( 'The Bluesky account is suspended or taken down on :host.', [ 'host' => 'pds.example' ] ) );
+	} );
 } );
 
 describe( 'refreshing', function (): void {
@@ -752,6 +776,34 @@ describe( 'refreshing', function (): void {
 			->and( $fresh->appPassword )->toBe( 'abcd-efgh-ijkl-mnop' );
 
 		Http::assertSent( fn ( Request $request ): bool => str_contains( $request->url(), 'pds2.example/xrpc/com.atproto.server.createSession' ) && 'abcd-efgh-ijkl-mnop' === $request->data()['password'] );
+	} );
+
+	it( 'follows a did:plc account to its new PDS when the old PDS reports it inactive', function (): void {
+		Http::fake( [
+			'pds.example/xrpc/com.atproto.server.refreshSession' => Http::response( [ ...Bluesky::session(), 'active' => false, 'status' => 'deactivated' ] ),
+			'pds.example/xrpc/com.atproto.server.deleteSession'  => Http::response( [] ),
+			'plc.directory/*'                                    => Http::response( Bluesky::didDocument( pds: 'https://pds2.example' ) ),
+			'pds2.example/xrpc/com.atproto.server.createSession' => Http::response( Bluesky::session() ),
+		] );
+
+		$fresh = ( $this->client )()->refreshAuth();
+
+		expect( $fresh->pdsUrl )->toBe( 'https://pds2.example' );
+	} );
+
+	it( 'asks for a reconnect when the account is inactive and has not moved', function (): void {
+		Http::fake( [
+			'pds.example/xrpc/com.atproto.server.refreshSession' => Http::response( [ ...Bluesky::session(), 'active' => false, 'status' => 'deactivated' ] ),
+			'pds.example/xrpc/com.atproto.server.createSession'  => Http::response( [ ...Bluesky::session(), 'active' => false, 'status' => 'deactivated' ] ),
+			'pds.example/xrpc/com.atproto.server.deleteSession'  => Http::response( [] ),
+			'plc.directory/*'                                    => Http::response( Bluesky::didDocument() ),
+		] );
+
+		$exception = ( $this->failure )( fn () => ( $this->client )()->refreshAuth() );
+
+		expect( $exception )->toBeInstanceOf( AuthenticationException::class )
+			->and( $exception->operation )->toBe( 'refreshAuth' )
+			->and( $exception->context['status'] )->toBe( 'deactivated' );
 	} );
 
 	it( 'does not send the app password to a new PDS named by a did:web document', function (): void {

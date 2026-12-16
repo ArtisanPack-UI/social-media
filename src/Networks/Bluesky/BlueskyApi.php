@@ -243,6 +243,34 @@ class BlueskyApi
 	}
 
 	/**
+	 * Builds the exception for a session the PDS reports as not active.
+	 *
+	 * A PDS still answers `createSession`, `refreshSession` and `getSession`
+	 * for a deactivated, suspended or taken-down account, with `active: false`,
+	 * but refuses every write. An account that moved to another PDS is
+	 * deactivated on the old one.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  array<array-key, mixed>  $session    The decoded session response.
+	 * @param  string                   $host       The PDS host.
+	 * @param  string                   $operation  The operation.
+	 *
+	 * @return AuthenticationException The exception to throw.
+	 */
+	public static function inactive( array $session, string $host, string $operation ): AuthenticationException
+	{
+		$status  = is_string( $session['status'] ?? null ) ? $session['status'] : null;
+		$message = match ( $status ) {
+			'deactivated'            => __( 'The Bluesky account is deactivated on :host. Reactivate it, or reconnect it if it moved to another server.', [ 'host' => $host ] ),
+			'suspended', 'takendown' => __( 'The Bluesky account is suspended or taken down on :host.', [ 'host' => $host ] ),
+			default                  => __( 'The Bluesky account is not active on :host.', [ 'host' => $host ] ),
+		};
+
+		return new AuthenticationException( $message, Network::BLUESKY, $operation, null, [ 'host' => $host, 'xrpc_error' => 'AccountInactive', 'status' => $status ] );
+	}
+
+	/**
 	 * Classifies a SafeHttp refusal.
 	 *
 	 * @since 1.0.0

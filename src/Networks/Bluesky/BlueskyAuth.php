@@ -125,7 +125,7 @@ class BlueskyAuth
 	 *
 	 * @param  BlueskyAuthPayload  $auth  The stored session.
 	 *
-	 * @throws AuthenticationException When the refresh JWT is expired or revoked.
+	 * @throws AuthenticationException When the refresh JWT is expired or revoked, or the account isn't active on the PDS.
 	 * @throws RejectedException       When the PDS refuses the refresh for another reason.
 	 *
 	 * @return BlueskyAuthPayload The new session.
@@ -181,7 +181,7 @@ class BlueskyAuth
 	 * @param  string           $appPassword  The app password.
 	 * @param  string           $operation    The operation, for exceptions.
 	 *
-	 * @throws AuthenticationException When the PDS refuses the credentials.
+	 * @throws AuthenticationException When the PDS refuses the credentials, or the account isn't active on it.
 	 * @throws RejectedException       When the session is for another account or wasn't made with an app password.
 	 *
 	 * @return BlueskyAuthPayload The session.
@@ -226,7 +226,8 @@ class BlueskyAuth
 	 * @param  string|null              $handle       The verified handle.
 	 * @param  string                   $operation    The operation, for exceptions.
 	 *
-	 * @throws RejectedException When the response has no tokens or is for another DID.
+	 * @throws AuthenticationException When the PDS reports the account as not active (deactivated, suspended or taken down).
+	 * @throws RejectedException       When the response has no tokens or is for another DID.
 	 *
 	 * @return BlueskyAuthPayload The payload.
 	 */
@@ -246,6 +247,12 @@ class BlueskyAuth
 			$this->deleteQuietly( $payload );
 
 			throw new RejectedException( __( ':host returned a session for a different account.', [ 'host' => $host ] ), Network::BLUESKY, $operation, false, null, [ 'host' => $host ] );
+		}
+
+		if ( false === ( $session['active'] ?? true ) ) {
+			$this->deleteQuietly( $payload );
+
+			throw BlueskyApi::inactive( $session, $host, $operation );
 		}
 
 		return $payload;

@@ -74,7 +74,7 @@ class BlueskyConnectController extends Controller
 
 | Exception | When |
 |---|---|
-| `AuthenticationException` | The PDS refused the handle and password. |
+| `AuthenticationException` | The PDS refused the handle and password, or reports the account as deactivated, suspended or taken down. |
 | `RateLimitedException` | The PDS is limiting sign-ins. `createSession` has a tight limit. |
 | `RejectedException` | The handle doesn't resolve, isn't claimed by its DID, or the password isn't an app password. The message is safe to show. |
 
@@ -95,7 +95,9 @@ To show who the handle belongs to before asking for a password, call `$auth->res
 
 ## Moving PDS
 
-An account on `did:plc` that moves to another PDS keeps working: when the stored session can't be refreshed, the package reads the DID document again and signs in on the new PDS. An account on `did:web` has to reconnect after a move. A `did:web` document is whatever its domain serves, so following it automatically could send the app password to a domain someone else has since registered.
+An account on `did:plc` that moves to another PDS keeps working: when the stored session can't be refreshed, or the old PDS reports the account as deactivated (which a move does), the package reads the DID document again and signs in on the new PDS. An account on `did:web` has to reconnect after a move. A `did:web` document is whatever its domain serves, so following it automatically could send the app password to a domain someone else has since registered.
+
+An account that's deactivated, suspended or taken down without moving can't post. Its refresh and health checks throw `AuthenticationException`, so it moves to `reconnect_required` until the user reactivates it in Bluesky or reconnects.
 
 ## Disconnecting
 
