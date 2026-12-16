@@ -762,12 +762,18 @@ class SocialPublisher
 	 * includes a target the reaper returned to `pending` while this send was
 	 * still running.
 	 *
+	 * Idempotent: a segment that is already `published`, as when a send the
+	 * reaper gave up on and its de-duplicated re-send both land, is returned
+	 * as stored, and nothing fires again. The target row is locked before the
+	 * segment's, the same order as failTarget() and failStuckTarget(), so the
+	 * two can't deadlock.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @param  SocialPostSegment  $segment    The segment.
 	 * @param  PublishedPost      $published  What the network returned.
 	 *
-	 * @throws IllegalTransitionException When the segment isn't `publishing`.
+	 * @throws IllegalTransitionException When the segment isn't `publishing` or `published`.
 	 *
 	 * @return SocialPostSegment The segment, now `published`.
 	 */
@@ -775,24 +781,42 @@ class SocialPublisher
 	{
 		$target    = $segment->target;
 		$completed = false;
+		$already   = false;
 
-		$this->atomically( [ $segment, $target ], function () use ( $segment, $published, $target, &$completed ): void {
-			$this->transition( $segment, 'segmentPublished', function ( SegmentStatus $status ) use ( $segment, $published ): array {
-				$this->allow( $segment, $status, 'segmentPublished', [ SegmentStatus::Publishing ] );
+		$this->atomically( [ $segment, $target ], function () use ( $segment, $published, $target, &$completed, &$already ): void {
+			$target->newQuery()->whereKey( $target->getKey() )->lockForUpdate()->toBase()->first( [ $target->getKeyName() ] );
 
-				return [
-					'status'           => SegmentStatus::Published,
-					'external_post_id' => $published->reference->id,
-					'external_url'     => $published->reference->url,
-					'external_meta'    => [] === $published->reference->meta ? null : $published->reference->meta,
-					'published_at'     => $published->publishedAt,
-				];
-			} );
+			try {
+				$this->transition( $segment, 'segmentPublished', function ( SegmentStatus $status ) use ( $segment, $published ): array {
+					$this->allow( $segment, $status, 'segmentPublished', [ SegmentStatus::Publishing ] );
+
+					return [
+						'status'           => SegmentStatus::Published,
+						'external_post_id' => $published->reference->id,
+						'external_url'     => $published->reference->url,
+						'external_meta'    => [] === $published->reference->meta ? null : $published->reference->meta,
+						'published_at'     => $published->publishedAt,
+					];
+				} );
+			} catch ( IllegalTransitionException $exception ) {
+				if ( SegmentStatus::Published !== $segment->status ) {
+					throw $exception;
+				}
+
+				$this->reloadColumns( $segment, [ 'external_post_id', 'external_url', 'external_meta', 'published_at' ] );
+				$already = true;
+
+				return;
+			}
 
 			$unpublished = $target->segments()->where( 'status', '!=', SegmentStatus::Published->value )->exists();
 
 			$completed = ! $unpublished && $this->compareAndSet( $target, [ TargetStatus::Publishing, TargetStatus::Pending ], $this->publishedTargetChanges() );
 		} );
+
+		if ( $already ) {
+			return $segment;
+		}
 
 		$target->unsetRelation( 'segments' );
 		Event::dispatch( new SegmentPublished( $segment ) );

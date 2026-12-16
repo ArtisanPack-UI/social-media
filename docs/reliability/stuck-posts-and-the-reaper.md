@@ -52,6 +52,8 @@ A re-dispatched target counts its next attempt, even when the lost job was a rat
 
 A worker renews its claim before each segment, so a long thread never looks stale. `PublishToTarget` times out a minute before `stale_minutes`, so a single segment's send can't outlive its claim either. That's why `stale_minutes` is at least 2.
 
+> **Note:** Laravel enforces a job's timeout only when PHP's `pcntl` extension is installed on the worker. Without it, a hung send keeps running after the reaper has taken its target back. The package still won't record the segment twice (a segment that's already `published` is left as it is), but the target can lose an attempt and wait another `stale_minutes`. Install `pcntl` on your queue workers.
+
 If the reaper does take a target back from a slow but live worker, the worker's next renewal fails, and it stops before sending anything more. A send that was already on its way still completes the target when it lands.
 
 > **Warning:** Don't lower `stale_minutes` below the time a network call can really take. A send the reaper takes back while it's still running can only end as "This may have posted" on networks without a long idempotency window.

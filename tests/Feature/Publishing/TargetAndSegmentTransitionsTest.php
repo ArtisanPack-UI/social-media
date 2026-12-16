@@ -118,7 +118,7 @@ it( 'follows the target transition matrix', function ( string $action, TargetSta
 dataset( 'segment transition matrix', function (): Generator {
 	$actions = [
 		'startSegment'     => [ 'pending' => SegmentStatus::Publishing ],
-		'segmentPublished' => [ 'publishing' => SegmentStatus::Published ],
+		'segmentPublished' => [ 'publishing' => SegmentStatus::Published, 'published' => SegmentStatus::Published ],
 		'segmentRejected'  => [ 'publishing' => SegmentStatus::Pending ],
 	];
 
@@ -300,4 +300,22 @@ it( 'leaves the target untouched when its segment can\'t be failed', function ()
 		->and( $target->fresh()->status )->toBe( TargetStatus::Publishing )
 		->and( $target->fresh()->error )->toBeNull();
 	Event::assertNotDispatched( TargetFailed::class );
+} );
+
+it( 'returns a segment that is already published without throwing or announcing it again', function (): void {
+	$target  = forceStatus( publishingTarget(), TargetStatus::Publishing );
+	$segment = $target->segments()->firstOrFail();
+	$late    = SocialPostSegment::query()->findOrFail( $segment->id );
+
+	sendSegment( $segment );
+
+	Event::assertDispatchedTimes( SegmentPublished::class, 1 );
+	Event::assertDispatchedTimes( TargetPublished::class, 1 );
+
+	$result = app( SocialPublisher::class )->segmentPublished( $late, publishedPost( 'id-0' ) );
+
+	expect( $result->status )->toBe( SegmentStatus::Published )
+		->and( $result->external_post_id )->toBe( 'id-0' );
+	Event::assertDispatchedTimes( SegmentPublished::class, 1 );
+	Event::assertDispatchedTimes( TargetPublished::class, 1 );
 } );
