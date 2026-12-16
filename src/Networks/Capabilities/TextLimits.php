@@ -31,7 +31,7 @@ final readonly class TextLimits
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param  string    $counter                The counting rule: `mastodon`, `bluesky` or `tumblr`.
+	 * @param  string    $counter                The counting rule: `mastodon`, `bluesky`, `tumblr`, or the class name of your own TextCounter.
 	 * @param  TextUnit  $unit                   The unit `maxLength` and `maxBlockLength` are counted in.
 	 * @param  int|null  $maxLength              The longest text, or null for no practical limit.
 	 * @param  int|null  $maxBytes               The most UTF-8 bytes of the text that's sent.

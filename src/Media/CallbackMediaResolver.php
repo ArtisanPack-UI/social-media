@@ -25,6 +25,8 @@ use UnexpectedValueException;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 class CallbackMediaResolver implements MediaResolver
 {

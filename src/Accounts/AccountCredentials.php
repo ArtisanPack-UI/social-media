@@ -349,6 +349,9 @@ class AccountCredentials
 	/**
 	 * Gets the other accounts that share an account's grant.
 	 *
+	 * Disconnected accounts are left out, so a refresh never puts credentials
+	 * back on an account disconnect() cleared.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @param  SocialAccount  $account  The account.
@@ -361,6 +364,7 @@ class AccountCredentials
 		return SocialAccount::query()
 			->where( 'credential_key', $key )
 			->whereKeyNot( $account->getKey() )
+			->where( 'status', '!=', AccountStatus::Disconnected->value )
 			->get();
 	}
 

@@ -28,7 +28,7 @@ namespace ArtisanPackUI\SocialMedia\Accounts;
 final readonly class RevocationReport
 {
 	/**
-	 * Nothing to revoke: the network has no revoke (as with Tumblr), or the account has no credentials it can revoke.
+	 * Nothing to revoke: the network has no revoke (as with Tumblr), the account has no credentials it can revoke, or disconnect() already cleared them.
 	 *
 	 * @since 1.0.0
 	 *
@@ -53,6 +53,15 @@ final readonly class RevocationReport
 	 * @var string
 	 */
 	public const SKIPPED_UNKNOWN_NETWORK = 'unknown_network';
+
+	/**
+	 * Another connected account uses the same credentials, such as a second Tumblr blog from the same login, so revoking would cut it off too.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var string
+	 */
+	public const SKIPPED_SHARED_CREDENTIALS = 'shared_credentials';
 
 	/**
 	 * Creates the report.

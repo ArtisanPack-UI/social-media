@@ -14,6 +14,8 @@ use ArtisanPackUI\SocialMedia\Networks\Exceptions\NetworkException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RateLimitedException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RejectedException;
 use ArtisanPackUI\SocialMedia\Networks\Http\HostResolver;
+use ArtisanPackUI\SocialMedia\Networks\Http\RequestNotSentException;
+use ArtisanPackUI\SocialMedia\Networks\Http\SafeHttp;
 use ArtisanPackUI\SocialMedia\Networks\Http\UnsafeRequestException;
 use ArtisanPackUI\SocialMedia\Networks\Mastodon\MastodonAuthPayload;
 use ArtisanPackUI\SocialMedia\Networks\Mastodon\MastodonClient;
@@ -23,7 +25,9 @@ use ArtisanPackUI\SocialMedia\Networks\Network;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\Request;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Sleep;
 use Tests\Fixtures\StaticHostResolver;
@@ -286,14 +290,49 @@ describe( 'media', function (): void {
 } );
 
 describe( 'error mapping', function (): void {
-	it( 'treats a lost connection while posting as ambiguous', function (): void {
-		Http::fake( [ 'mastodon.example/api/v1/statuses' => Http::failedConnection() ] );
+	it( 'treats a lost connection while posting as ambiguous', function ( Closure $fake ): void {
+		Http::fake( [ 'mastodon.example/api/v1/statuses' => $fake ] );
 
 		$exception = ( $this->failure )( fn () => ( $this->client )()->publish( new PublishRequest( 'key-1', 'Hi' ) ) );
 
 		expect( $exception )->toBeInstanceOf( AmbiguousException::class )
 			->and( $exception->network )->toBe( Network::MASTODON )
 			->and( $exception->operation )->toBe( 'publish' );
+	} )->with( [
+		'read timeout' => fn () => Http::failedConnection( 'cURL error 28: Operation timed out after 20000 milliseconds with 0 bytes received' ),
+		'reset'        => fn () => Http::failedConnection( 'cURL error 56: Recv failure: Connection reset by peer' ),
+		'unknown'      => fn () => Http::failedConnection( 'Something broke' ),
+	] );
+
+	it( 'retries a post whose connection was never made', function ( Closure $fake ): void {
+		Http::fake( [ 'mastodon.example/api/v1/statuses' => $fake ] );
+
+		$exception = ( $this->failure )( fn () => ( $this->client )()->publish( new PublishRequest( 'key-1', 'Hi' ) ) );
+
+		expect( $exception )->toBeInstanceOf( RejectedException::class )
+			->and( $exception )->not->toBeInstanceOf( AmbiguousException::class )
+			->and( $exception->retryable )->toBeTrue()
+			->and( $exception->network )->toBe( Network::MASTODON );
+	} )->with( [
+		'resolve failure' => fn () => Http::failedConnection(),
+		'connect refused' => fn () => Http::failedConnection( 'cURL error 7: Failed to connect to mastodon.example port 443' ),
+		'tls handshake'   => fn () => Http::failedConnection( 'cURL error 35: OpenSSL SSL_connect: SSL_ERROR_SYSCALL' ),
+		'connect timeout' => fn () => Http::failedConnection( 'cURL error 28: Connection timed out after 5001 milliseconds' ),
+	] );
+
+	it( 'retries a post whose deadline ran out before it was sent', function (): void {
+		$this->app->instance( SafeHttp::class, new class( app( HttpFactory::class ), app( HostResolver::class ) ) extends SafeHttp {
+			public function send( string $method, string $url, array $options = [] ): Response
+			{
+				throw new RequestNotSentException( 'The request to mastodon.example timed out before it was sent.' );
+			}
+		} );
+
+		$exception = ( $this->failure )( fn () => ( $this->client )()->publish( new PublishRequest( 'key-1', 'Hi' ) ) );
+
+		expect( $exception )->toBeInstanceOf( RejectedException::class )
+			->and( $exception )->not->toBeInstanceOf( AmbiguousException::class )
+			->and( $exception->retryable )->toBeTrue();
 	} );
 
 	it( 'treats a lost connection on a read as a retryable rejection', function (): void {

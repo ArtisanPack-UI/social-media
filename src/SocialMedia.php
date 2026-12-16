@@ -27,9 +27,6 @@ use Closure;
 /**
  * Entry point for the social media package, reached through the SocialMedia facade.
  *
- * Its public methods arrive with the issues that need them; the media resolver
- * comes with #13.
- *
  * @package    ArtisanPack_UI
  * @subpackage SocialMedia
  *

@@ -26,6 +26,8 @@ use ArtisanPackUI\SocialMedia\Networks\Network;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 final readonly class MastodonProfile
 {

@@ -18,6 +18,7 @@ use ArtisanPackUI\SocialMedia\Database\Factories\SocialPostFactory;
 use ArtisanPackUI\SocialMedia\Database\Tables;
 use ArtisanPackUI\SocialMedia\Enums\PostStatus;
 use ArtisanPackUI\SocialMedia\Events\PostCreated;
+use ArtisanPackUI\SocialMedia\Exceptions\IllegalTransitionException;
 use ArtisanPackUI\SocialMedia\Models\Concerns\UsesUtcTimestamps;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -54,6 +55,23 @@ class SocialPost extends Model
 	use HasFactory;
 
 	use UsesUtcTimestamps;
+
+	/**
+	 * The statuses in which the post's content, targets and links can change (decision record 0003).
+	 *
+	 * In `partial` and `failed`, only the unpublished segments of a failed or
+	 * skipped target can change; everything else is fixed.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var list<PostStatus>
+	 */
+	public const EDITABLE_STATUSES = [
+		PostStatus::Draft,
+		PostStatus::Scheduled,
+		PostStatus::Held,
+		PostStatus::Missed,
+	];
 
 	/**
 	 * The table.
@@ -132,6 +150,18 @@ class SocialPost extends Model
 	}
 
 	/**
+	 * Checks whether the post's content, targets and links can change in its current status.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return bool Whether it's `draft`, `scheduled`, `held` or `missed`.
+	 */
+	public function isEditable(): bool
+	{
+		return in_array( $this->status, static::EDITABLE_STATUSES, true );
+	}
+
+	/**
 	 * Adds a target for an account, with its segments, in one transaction.
 	 *
 	 * @since 1.0.0
@@ -141,13 +171,16 @@ class SocialPost extends Model
 	 * @param  string|null                                                       $link         The link to share.
 	 * @param  array{title?: string|null, description?: string|null, image_media_id?: string|null}|null  $linkPreview  The link preview.
 	 *
-	 * @throws InvalidArgumentException When no segment is given.
+	 * @throws InvalidArgumentException   When no segment is given.
+	 * @throws IllegalTransitionException When the post isn't `draft`, `scheduled`, `held` or `missed`.
 	 *
 	 * @return SocialPostTarget The target, with its segments loaded.
 	 */
 	public function addTarget( SocialAccount $account, string|array $segments, ?string $link = null, ?array $linkPreview = null ): SocialPostTarget
 	{
 		return $this->getConnection()->transaction( function () use ( $account, $segments, $link, $linkPreview ): SocialPostTarget {
+			EditGuard::ensurePostEditable( EditGuard::lockPost( $this->getKey() ), 'addTarget' );
+
 			/** @var SocialPostTarget $target */
 			$target = $this->targets()->create( [
 				'social_account_id' => $account->getKey(),

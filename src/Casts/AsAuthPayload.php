@@ -39,6 +39,8 @@ use JsonException;
  * @since      1.0.0
  *
  * @implements CastsAttributes<AuthPayload, AuthPayload>
+ *
+ * @internal
  */
 class AsAuthPayload implements CastsAttributes
 {

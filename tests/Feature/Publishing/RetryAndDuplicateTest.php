@@ -118,9 +118,11 @@ it( 'duplicates a post as a new draft with new idempotency keys', function (): v
 	$source = failedThreadTarget()->post;
 	$source->forceFill( [ 'source_type' => 'post', 'source_id' => '7', 'created_by_user_id' => '3', 'scheduled_at' => CarbonImmutable::now( 'UTC' ) ] )->save();
 	$account = SocialAccount::factory()->disconnected()->create();
-	$source->addTarget( $account, 'Short one', 'https://example.com', [ 'title' => 'Example' ] );
-	$media = [ [ 'kind' => 'image', 'media_id' => '42', 'alt_text' => 'A red bicycle' ] ];
-	$source->targets()->orderBy( 'id' )->first()->setSegments( [ 'One', [ 'body' => 'Two', 'media' => $media ], 'Three', 'Four' ] );
+	$media   = [ [ 'kind' => 'image', 'media_id' => '42', 'alt_text' => 'A red bicycle' ] ];
+	whileEditable( $source, function () use ( $source, $account, $media ): void {
+		$source->addTarget( $account, 'Short one', 'https://example.com', [ 'title' => 'Example' ] );
+		$source->targets()->orderBy( 'id' )->first()->setSegments( [ 'One', [ 'body' => 'Two', 'media' => $media ], 'Three', 'Four' ] );
+	} );
 
 	$copy = app( SocialPublisher::class )->duplicate( $source );
 

@@ -23,6 +23,8 @@ use RuntimeException;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 class GdEditableImage implements EditableImage
 {

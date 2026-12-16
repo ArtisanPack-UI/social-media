@@ -25,6 +25,8 @@ use ArtisanPackUI\SocialMedia\Networks\Capabilities\TextLimits;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 class UnitCounter implements TextCounter
 {

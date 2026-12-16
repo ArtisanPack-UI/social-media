@@ -26,6 +26,8 @@ namespace ArtisanPackUI\SocialMedia\Networks\Bluesky;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 final class BlueskyTlds
 {

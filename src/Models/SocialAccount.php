@@ -13,12 +13,15 @@ declare( strict_types=1 );
 
 namespace ArtisanPackUI\SocialMedia\Models;
 
+use ArtisanPackUI\SocialMedia\Accounts\AccountRevoker;
+use ArtisanPackUI\SocialMedia\Accounts\RevocationReport;
 use ArtisanPackUI\SocialMedia\Casts\AsAuthPayload;
 use ArtisanPackUI\SocialMedia\Casts\UtcDateTime;
 use ArtisanPackUI\SocialMedia\Database\Factories\SocialAccountFactory;
 use ArtisanPackUI\SocialMedia\Database\Tables;
 use ArtisanPackUI\SocialMedia\Enums\AccountStatus;
 use ArtisanPackUI\SocialMedia\Events\AccountConnected;
+use ArtisanPackUI\SocialMedia\Events\AccountDisconnected;
 use ArtisanPackUI\SocialMedia\Models\Concerns\UsesUtcTimestamps;
 use ArtisanPackUI\SocialMedia\Networks\Contracts\AuthPayload;
 use ArtisanPackUI\SocialMedia\Networks\Data\ConnectedAccount;
@@ -31,6 +34,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\Event;
 use InvalidArgumentException;
+use LogicException;
 
 /**
  * A connected account on one network.
@@ -252,7 +256,7 @@ class SocialAccount extends Model
 	 * Checks whether the account has credentials the package can read.
 	 *
 	 * False when the payload can't be decrypted, for example after an `APP_KEY`
-	 * rotation without `APP_PREVIOUS_KEYS`.
+	 * rotation without `APP_PREVIOUS_KEYS`, and after disconnect() cleared it.
 	 *
 	 * @since 1.0.0
 	 *
@@ -261,6 +265,62 @@ class SocialAccount extends Model
 	public function hasCredentials(): bool
 	{
 		return null !== $this->auth;
+	}
+
+	/**
+	 * Disconnects the account: revokes its access on the network, clears its stored credentials and marks it `disconnected`.
+	 *
+	 * Its targets keep pointing at it, so post history and metrics survive,
+	 * and pending targets on it are skipped. Revoking is best effort and never
+	 * stops the disconnect: it's skipped while the publishing gate is closed,
+	 * on a network with no revoke (Tumblr), and when another connected account
+	 * shares the credentials, as a second Tumblr blog from the same login does.
+	 * Connecting the account again with connect() restores it. Fires
+	 * AccountDisconnected after commit.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  bool  $revoke  Whether to revoke the account's access on the network first.
+	 *
+	 * @return RevocationReport|null What happened to its access, or null when `$revoke` is false.
+	 */
+	public function disconnect( bool $revoke = true ): ?RevocationReport
+	{
+		$revocation = $revoke ? app( AccountRevoker::class )->revokeAccount( $this ) : null;
+
+		$this->forceFill( [
+			'auth'           => null,
+			'status'         => AccountStatus::Disconnected,
+			'status_message' => null,
+		] )->save();
+
+		Event::dispatch( new AccountDisconnected( $this, $revocation ) );
+
+		return $revocation;
+	}
+
+	/**
+	 * Boots the model: refuses deleting an account that has post history.
+	 *
+	 * Targets keep their account so history survives (decision record 0002),
+	 * which the database enforces too. Disconnect such an account instead.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @throws LogicException When the account has post targets.
+	 *
+	 * @return void
+	 */
+	protected static function booted(): void
+	{
+		static::deleting( static function ( self $account ): void {
+			if ( $account->targets()->exists() ) {
+				throw new LogicException( sprintf(
+					'SocialAccount #%s has post history, so it can\'t be deleted. Disconnect it with disconnect() instead.',
+					(string) $account->getKey(),
+				) );
+			}
+		} );
 	}
 
 	/**

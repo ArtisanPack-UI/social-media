@@ -90,7 +90,7 @@ it( 'deletes a post\'s targets and segments with it', function (): void {
 it( 'refuses to delete an account that has targets', function (): void {
 	$target = SocialPostTarget::factory()->create();
 
-	expect( fn () => DB::transaction( fn () => $target->account->delete() ) )
+	expect( fn () => DB::transaction( fn () => SocialAccount::query()->whereKey( $target->social_account_id )->delete() ) )
 		->toThrow( QueryException::class );
 
 	expect( SocialAccount::query()->count() )->toBe( 1 );

@@ -18,13 +18,12 @@ use ArtisanPackUI\SocialMedia\Networks\Exceptions\AuthenticationException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\NetworkException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RateLimitedException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RejectedException;
-use ArtisanPackUI\SocialMedia\Networks\Http\RequestNotSentException;
 use ArtisanPackUI\SocialMedia\Networks\Http\SafeHttp;
 use ArtisanPackUI\SocialMedia\Networks\Http\UnsafeRequestException;
+use ArtisanPackUI\SocialMedia\Networks\Http\UnsentRequest;
 use ArtisanPackUI\SocialMedia\Networks\Network;
 use ArtisanPackUI\SocialMedia\Networks\Support\RateLimitHeaders;
 use Carbon\CarbonImmutable;
-use GuzzleHttp\Exception\TransferException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Str;
@@ -51,6 +50,8 @@ use Illuminate\Support\Str;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 class TumblrApi
 {
@@ -110,35 +111,6 @@ class TumblrApi
 	 * @var int
 	 */
 	public const MAX_ERROR_LENGTH = 300;
-
-	/**
-	 * The curl error numbers that mean the request never left: resolve, connect, TLS handshake and proxy failures.
-	 *
-	 * The same set Guzzle 8 throws a ConnectException for.
-	 *
-	 * @since 1.0.0
-	 *
-	 * @var list<int>
-	 */
-	protected const UNSENT_CURL_ERRORS = [ 5, 6, 7, 35, 51, 60, 83, 90, 91, 96, 97, 98, 101 ];
-
-	/**
-	 * curl's timeout error number, shared by connect and read timeouts.
-	 *
-	 * @since 1.0.0
-	 *
-	 * @var int
-	 */
-	protected const CURL_TIMEOUT = 28;
-
-	/**
-	 * Phrases in curl's message that mark a timeout as a connect timeout, before anything was sent.
-	 *
-	 * @since 1.0.0
-	 *
-	 * @var list<string>
-	 */
-	protected const CONNECT_TIMEOUT_PHRASES = [ 'connection timed out', 'connection timeout', 'connection time-out', 'resolving timed out', 'name lookup timed out', 'ssl connection timeout' ];
 
 	/**
 	 * Creates the API.
@@ -203,7 +175,7 @@ class TumblrApi
 		} catch ( ConnectionException $exception ) {
 			$message = __( 'The connection to Tumblr failed or timed out.' );
 
-			if ( $posting && ! static::neverSent( $exception ) ) {
+			if ( $posting && ! UnsentRequest::neverSent( $exception ) ) {
 				throw new AmbiguousException( $message, Network::TUMBLR, $operation, null, [], $exception );
 			}
 
@@ -265,52 +237,6 @@ class TumblrApi
 		}
 
 		throw $this->unreadable( $response, $operation, $posting );
-	}
-
-	/**
-	 * Checks whether a connection failure happened before the request left.
-	 *
-	 * SafeHttp raises RequestNotSentException when its deadline runs out
-	 * before dispatch. Otherwise Laravel wraps the Guzzle exception. Guzzle 7 puts curl's error number in
-	 * its handler context; Guzzle 8 has none, so the `cURL error N:` prefix of
-	 * the message is read instead. A connect timeout shares curl's timeout
-	 * number with a read timeout, so it's told apart by Guzzle 8's
-	 * ConnectTimeoutException or curl's message. When the cause can't be
-	 * read, the request is assumed to have been sent.
-	 *
-	 * @since 1.0.0
-	 *
-	 * @param  ConnectionException  $exception  The failure.
-	 *
-	 * @return bool Whether the server can't have received the request.
-	 */
-	protected static function neverSent( ConnectionException $exception ): bool
-	{
-		if ( $exception instanceof RequestNotSentException ) {
-			return true;
-		}
-
-		$previous = $exception->getPrevious();
-
-		if ( ! $previous instanceof TransferException ) {
-			return false;
-		}
-
-		if ( is_a( $previous, 'GuzzleHttp\\Exception\\ConnectTimeoutException' ) ) {
-			return true;
-		}
-
-		$errno = method_exists( $previous, 'getHandlerContext' ) ? ( $previous->getHandlerContext()['errno'] ?? null ) : null;
-
-		if ( ! is_int( $errno ) && 1 === preg_match( '/^cURL error (\\d+):/', $previous->getMessage(), $matches ) ) {
-			$errno = (int) $matches[1];
-		}
-
-		if ( in_array( $errno, self::UNSENT_CURL_ERRORS, true ) ) {
-			return true;
-		}
-
-		return self::CURL_TIMEOUT === $errno && Str::contains( $previous->getMessage(), self::CONNECT_TIMEOUT_PHRASES, true );
 	}
 
 	/**

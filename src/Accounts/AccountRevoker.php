@@ -14,6 +14,7 @@ declare( strict_types=1 );
 namespace ArtisanPackUI\SocialMedia\Accounts;
 
 use ArtisanPackUI\SocialMedia\Contracts\PublishingGate;
+use ArtisanPackUI\SocialMedia\Enums\AccountStatus;
 use ArtisanPackUI\SocialMedia\Models\SocialAccount;
 use ArtisanPackUI\SocialMedia\Networks\Contracts\RevokesAuth;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\NetworkException;
@@ -22,7 +23,7 @@ use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
 use Throwable;
 
 /**
- * Revokes every stored account's credentials, best effort, for teardown.
+ * Revokes stored accounts' credentials, best effort: every account for teardown, or one account as it's disconnected.
  *
  * Nothing is revoked while the publishing gate is closed: a cloned database
  * holds production's credentials, and revoking them would cut production off
@@ -30,8 +31,9 @@ use Throwable;
  * before each network call.
  *
  * Accounts that share a credential key (Tumblr blogs from one login) share
- * one revoke. An account whose credentials can't be decrypted doesn't speak
- * for its key: a readable sibling still gets the revoke. Each driver that implements RevokesAuth revokes with the app
+ * one revoke. An account whose credentials can't be decrypted, or were
+ * cleared by disconnect(), doesn't speak for its key: a sibling that still
+ * holds them gets the revoke. Each driver that implements RevokesAuth revokes with the app
  * credentials stored in the account's payload, never host settings. A
  * failure, network or otherwise, is recorded and the next account is tried.
  * Accounts are never changed.
@@ -126,7 +128,7 @@ class AccountRevoker
 				break;
 			}
 
-			if ( '' !== $key && ! ( self::SKIPPED === $outcome && RevocationReport::SKIPPED_UNREADABLE === $detail ) ) {
+			if ( '' !== $key && null !== $account->getRawOriginal( 'auth' ) && ! ( self::SKIPPED === $outcome && RevocationReport::SKIPPED_UNREADABLE === $detail ) ) {
 				$byKey[ $key ] = [ $outcome, $detail ];
 			}
 
@@ -143,6 +145,49 @@ class AccountRevoker
 		}
 
 		return new RevocationReport( $revoked, $failed, $skipped, $gateNote, $networks );
+	}
+
+	/**
+	 * Revokes one account's credentials, as it's disconnected.
+	 *
+	 * Skipped when another account that isn't disconnected shares the
+	 * credential key, since revoking would cut that account off too. The gate
+	 * is checked first, as in revokeAll().
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  SocialAccount  $account  The account.
+	 *
+	 * @return RevocationReport What happened to the account.
+	 */
+	public function revokeAccount( SocialAccount $account ): RevocationReport
+	{
+		$decision = $this->gate->check();
+
+		if ( ! $decision->isOpen() ) {
+			return new RevocationReport( gateClosedReason: (string) $decision->reason() );
+		}
+
+		$id       = $account->getKey();
+		$networks = [ $id => (string) $account->network ];
+		$shared   = SocialAccount::query()
+			->where( 'credential_key', $account->credential_key )
+			->whereKeyNot( $id )
+			->where( 'status', '!=', AccountStatus::Disconnected->value )
+			->exists();
+
+		if ( $shared ) {
+			return new RevocationReport( skipped: [ $id => RevocationReport::SKIPPED_SHARED_CREDENTIALS ], networks: $networks );
+		}
+
+		[ $outcome, $detail ] = $this->revoke( $account );
+
+		return match ( $outcome ) {
+			self::REVOKED     => new RevocationReport( revoked: [ $id ], networks: $networks ),
+			self::FAILED      => new RevocationReport( failed: [ $id => $detail ], networks: $networks ),
+			self::GATE_CLOSED => new RevocationReport( gateClosedReason: $detail, networks: $networks ),
+			default           => new RevocationReport( skipped: [ $id => $detail ], networks: $networks ),
+		};
 	}
 
 	/**
@@ -165,6 +210,10 @@ class AccountRevoker
 		}
 
 		if ( ! $driver instanceof RevokesAuth ) {
+			return [ self::SKIPPED, RevocationReport::SKIPPED_NOTHING_TO_REVOKE ];
+		}
+
+		if ( null === $account->getRawOriginal( 'auth' ) ) {
 			return [ self::SKIPPED, RevocationReport::SKIPPED_NOTHING_TO_REVOKE ];
 		}
 

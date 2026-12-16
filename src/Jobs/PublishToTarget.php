@@ -76,7 +76,7 @@ class PublishToTarget implements ShouldQueue
 	 */
 	public function __construct( public SocialPostTarget $target, public bool $countAttempt = true )
 	{
-		$this->timeout = max( 60, app( PublishingSettings::class )->staleMinutes() * 60 - 60 );
+		$this->timeout = app( PublishingSettings::class )->sendTimeoutSeconds();
 
 		$this->onConnection( config( 'social-media.queue.connection' ) );
 		$this->onQueue( config( 'social-media.queue.name' ) );

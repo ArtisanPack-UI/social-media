@@ -20,6 +20,7 @@ use ArtisanPackUI\SocialMedia\Networks\Exceptions\RateLimitedException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RejectedException;
 use ArtisanPackUI\SocialMedia\Networks\Http\SafeHttp;
 use ArtisanPackUI\SocialMedia\Networks\Http\UnsafeRequestException;
+use ArtisanPackUI\SocialMedia\Networks\Http\UnsentRequest;
 use ArtisanPackUI\SocialMedia\Networks\Network;
 use ArtisanPackUI\SocialMedia\Networks\Support\RateLimitHeaders;
 use Illuminate\Http\Client\ConnectionException;
@@ -33,7 +34,8 @@ use Illuminate\Support\Str;
  * user-supplied (0001). Failures become the package's network exceptions:
  *
  * - A SafeHttp refusal is a non-retryable RejectedException whose message names only the host, except an oversized response to a status post: that request was sent, so it's ambiguous.
- * - A connection failure or timeout is an AmbiguousException for a status post, and a retryable RejectedException otherwise.
+ * - A connection that was never made (DNS, connect or TLS failure, a connect timeout, or a deadline spent before sending) is a retryable RejectedException, even for a status post.
+ * - Any other connection failure or timeout is an AmbiguousException for a status post, and a retryable RejectedException otherwise.
  * - 429 is a RateLimitedException, timed from `Retry-After` or `X-RateLimit-Reset`.
  * - 401 is an AuthenticationException.
  * - 408 and 5xx are ambiguous for a status post, and retryable otherwise.
@@ -46,6 +48,8 @@ use Illuminate\Support\Str;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 class MastodonApi
 {
@@ -158,7 +162,7 @@ class MastodonApi
 			$message = __( 'The connection to :host failed or timed out.', [ 'host' => $host ] );
 			$context = [ 'host' => $host ];
 
-			if ( $posting ) {
+			if ( $posting && ! UnsentRequest::neverSent( $exception ) ) {
 				throw new AmbiguousException( $message, Network::MASTODON, $operation, null, $context, $exception );
 			}
 

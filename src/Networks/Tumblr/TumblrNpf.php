@@ -29,6 +29,8 @@ use ArtisanPackUI\SocialMedia\Networks\Data\PublishRequest;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 final class TumblrNpf
 {

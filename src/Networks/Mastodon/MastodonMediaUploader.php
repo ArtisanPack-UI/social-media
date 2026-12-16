@@ -37,6 +37,8 @@ use Illuminate\Support\Sleep;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 class MastodonMediaUploader
 {

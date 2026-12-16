@@ -16,17 +16,23 @@ namespace ArtisanPackUI\SocialMedia\Networks\Capabilities\Counters;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyTextCounter;
 use ArtisanPackUI\SocialMedia\Networks\Mastodon\MastodonTextCounter;
 use ArtisanPackUI\SocialMedia\Networks\Tumblr\TumblrTextCounter;
+use ReflectionClass;
 
 /**
  * Resolves a `TextLimits::$counter` key to its counting rule.
  *
- * A key the package doesn't ship a rule for falls back to UnitCounter, which
- * sends the text unchanged and counts it in the limits' unit.
+ * The key is a shipped rule's key (`mastodon`, `bluesky` or `tumblr`), or the
+ * class name of a concrete TextCounter with no required constructor arguments, which
+ * is how a network the package doesn't ship brings its own rule. Any other key
+ * falls back to UnitCounter, which sends the text unchanged and counts it in
+ * the limits' unit.
  *
  * @package    ArtisanPack_UI
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 final class TextCounters
 {
@@ -57,13 +63,13 @@ final class TextCounters
 	 *
 	 * @since 1.0.0
 	 *
-	 * @param  string  $key  The counter key.
+	 * @param  string  $key  The counter key, or a TextCounter class name.
 	 *
 	 * @return TextCounter The counter.
 	 */
 	public static function for( string $key ): TextCounter
 	{
-		$class = self::COUNTERS[ $key ] ?? UnitCounter::class;
+		$class = self::COUNTERS[ $key ] ?? ( is_subclass_of( $key, TextCounter::class ) && ( new ReflectionClass( $key ) )->isInstantiable() ? $key : UnitCounter::class );
 
 		return self::$instances[ $class ] ??= new $class();
 	}

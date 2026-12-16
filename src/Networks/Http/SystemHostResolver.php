@@ -24,6 +24,8 @@ namespace ArtisanPackUI\SocialMedia\Networks\Http;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 final class SystemHostResolver implements HostResolver
 {

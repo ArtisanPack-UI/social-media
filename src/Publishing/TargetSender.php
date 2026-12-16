@@ -76,6 +76,8 @@ use Illuminate\Support\Facades\Bus;
  * @subpackage SocialMedia
  *
  * @since      1.0.0
+ *
+ * @internal
  */
 class TargetSender
 {

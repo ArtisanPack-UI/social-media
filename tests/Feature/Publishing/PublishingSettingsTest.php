@@ -71,6 +71,7 @@ it( 'keeps stale_minutes at 2 or more, so a send always times out before the rea
 
 	expect( app( PublishingSettings::class )->staleMinutes() )->toBe( $expected )
 		->and( ( new PublishToTarget( new SocialPostTarget() ) )->timeout )
+		->toBe( app( PublishingSettings::class )->sendTimeoutSeconds() )
 		->toBeLessThan( $expected * 60 );
 } )->with( [
 	'zero' => [ 0, 2 ],

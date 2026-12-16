@@ -127,10 +127,10 @@ it( 'publishes a thread in order, each segment replying to the one before', func
 
 it( 'sends the link card with the first segment only', function (): void {
 	$target = publishingTarget( [ 'One', 'Two' ] );
-	$target->forceFill( [
+	whileEditable( $target, fn () => $target->forceFill( [
 		'link'         => 'https://example.com/article',
 		'link_preview' => [ 'title' => 'An article', 'description' => 'About things', 'image_media_id' => '7' ],
-	] )->save();
+	] )->save() );
 
 	runTarget( $target );
 
@@ -158,7 +158,7 @@ it( 'sends each segment with its own idempotency key and its body unchanged', fu
 it( 'never lets one target\'s failure block its siblings', function (): void {
 	$post    = postWithTarget( PostStatus::Publishing, 'Hello world' );
 	$failing = $post->targets()->firstOrFail();
-	$sibling = $post->addTarget( SocialAccount::factory()->create(), 'Hello world' );
+	$sibling = whileEditable( $post, fn () => $post->addTarget( SocialAccount::factory()->create(), 'Hello world' ) );
 
 	$this->fake->failSegment( 0, FakeFailure::rejected( 'The text was refused.' ), account: $failing->social_account_id );
 
@@ -750,7 +750,7 @@ it( 'skips a thread on a network without threads', function (): void {
 
 it( 'skips a target with images until a media resolver is configured', function (): void {
 	$target = publishingTarget();
-	$target->setSegments( [ [ 'body' => 'Look', 'media' => [ [ 'kind' => 'image', 'media_id' => '42', 'alt_text' => null ] ] ] ] );
+	whileEditable( $target, fn () => $target->setSegments( [ [ 'body' => 'Look', 'media' => [ [ 'kind' => 'image', 'media_id' => '42', 'alt_text' => null ] ] ] ] ) );
 
 	$target = runTarget( $target );
 
