@@ -78,6 +78,10 @@ final readonly class RenderedDraft implements JsonSerializable
 	/**
 	 * Serializes the draft for a host's frontend.
 	 *
+	 * Bytes in the template or text that aren't valid UTF-8 become U+FFFD, so
+	 * a draft blocked by `invalid_encoding` can still be JSON-encoded. The
+	 * properties keep the raw bytes.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @return array{network: string, account_id: int|null, template: string, text: string, sent_text: string, length: int, max_length: int|null, violations: list<array{code: string, message: string, segment: int|null, index: int|null, limit: int|null, actual: int|null}>} The draft.
@@ -89,9 +93,9 @@ final readonly class RenderedDraft implements JsonSerializable
 		return [
 			'network'    => $this->network,
 			'account_id' => null === $accountId ? null : (int) $accountId,
-			'template'   => $this->template,
-			'text'       => $this->text,
-			'sent_text'  => $this->sentText,
+			'template'   => self::utf8( $this->template ),
+			'text'       => self::utf8( $this->text ),
+			'sent_text'  => self::utf8( $this->sentText ),
 			'length'     => $this->length,
 			'max_length' => $this->capabilities->text->maxLength,
 			'violations' => array_map( static fn ( Violation $violation ): array => $violation->toArray(), $this->violations ),
@@ -108,5 +112,31 @@ final readonly class RenderedDraft implements JsonSerializable
 	public function jsonSerialize(): array
 	{
 		return $this->toArray();
+	}
+
+	/**
+	 * Replaces bytes that aren't valid UTF-8 with U+FFFD, leaving valid text unchanged.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  string  $text  The text.
+	 *
+	 * @return string The text, valid UTF-8.
+	 */
+	private static function utf8( string $text ): string
+	{
+		if ( mb_check_encoding( $text, 'UTF-8' ) ) {
+			return $text;
+		}
+
+		$previous = mb_substitute_character();
+
+		mb_substitute_character( 0xFFFD );
+
+		try {
+			return mb_scrub( $text, 'UTF-8' );
+		} finally {
+			mb_substitute_character( $previous );
+		}
 	}
 }

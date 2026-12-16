@@ -351,6 +351,26 @@ describe( 'serializing', function (): void {
 		] );
 	} );
 
+	it( 'serializes a draft that isn\'t valid UTF-8 with replacement characters, keeping the raw bytes on the draft', function (): void {
+		$substitute = mb_substitute_character();
+		$drafts     = $this->renderer->render(
+			[ Network::BLUESKY, Network::MASTODON ],
+			[ 'title' => "Bad \xC3\x28" ],
+			"{title} \xFF",
+			[ Network::MASTODON => '{site}' ],
+		);
+		$json = json_decode( json_encode( $drafts, JSON_THROW_ON_ERROR ), true );
+
+		expect( $json[0]['template'] )->toBe( "{title} \u{FFFD}" )
+			->and( $json[0]['text'] )->toBe( "Bad \u{FFFD}( \u{FFFD}" )
+			->and( $json[0]['sent_text'] )->toBe( "Bad \u{FFFD}( \u{FFFD}" )
+			->and( $json[0]['violations'][0]['code'] )->toBe( Violation::INVALID_ENCODING )
+			->and( $json[1]['text'] )->toBe( 'Example Site' )
+			->and( $drafts[0]->text )->toBe( "Bad \xC3\x28 \xFF" )
+			->and( $drafts[0]->isBlocked() )->toBeTrue()
+			->and( mb_substitute_character() )->toBe( $substitute );
+	} );
+
 	it( 'serializes violations and a null account', function (): void {
 		$array = $this->renderer->renderFor( Network::MASTODON, [ 'title' => str_repeat( 'a', 501 ) ], '{title}' )->toArray();
 
