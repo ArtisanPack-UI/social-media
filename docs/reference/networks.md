@@ -26,13 +26,12 @@ Keys of the networks the package ships with. Network keys are plain strings, not
 
 `ArtisanPackUI\SocialMedia\Networks\NetworkRegistry`
 
-Resolves network drivers by key. Drivers come from the [`social-media.networks`](configuration.md) config, a map of key to driver class, and from runtime registrations with `extend()`. A runtime registration replaces a configured driver with the same key. Get it with `SocialMedia::networks()`, or resolve it from the container.
+Resolves network drivers by key. Drivers come from the [`social-media.networks`](configuration.md) config, a map of key to driver class, and from runtime registrations with `extend()`. A runtime registration replaces a configured driver with the same key. Get it with `SocialMedia::networks()`, or resolve it from the container. The config and the container are read when a driver is first resolved, not when the registry is built, so it stays current under Octane.
 
 **Since:** 1.0.0
 
 | Method | Returns | Description |
 |---|---|---|
-| `__construct( Container $container )` | | Resolve it from the container instead. |
 | `driver( string $key )` | `NetworkDriver` | The driver for a network key. Throws `UnknownNetworkException` when none is registered, and `InvalidNetworkDriverException` when the registered one is invalid. |
 | `extend( string $key, Closure $factory )` | `static` | Registers a driver factory at runtime. The factory receives the container and returns a `NetworkDriver` whose `key()` is `$key`. |
 | `has( string $key )` | `bool` | Whether a driver is registered for the key. |

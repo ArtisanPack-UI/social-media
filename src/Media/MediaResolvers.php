@@ -15,7 +15,6 @@ namespace ArtisanPackUI\SocialMedia\Media;
 
 use ArtisanPackUI\SocialMedia\Contracts\MediaResolver;
 use Closure;
-use Illuminate\Contracts\Container\Container;
 use InvalidArgumentException;
 
 /**
@@ -54,17 +53,6 @@ class MediaResolvers
 	protected ?MediaResolver $runtime = null;
 
 	/**
-	 * Creates the registry.
-	 *
-	 * @since 1.0.0
-	 *
-	 * @param  Container  $container  Makes the configured resolver class.
-	 */
-	public function __construct( protected Container $container )
-	{
-	}
-
-	/**
 	 * Registers a resolver at runtime, ahead of the configured class. Null removes it.
 	 *
 	 * @since 1.0.0
@@ -99,7 +87,7 @@ class MediaResolvers
 			return null;
 		}
 
-		$resolver = is_string( $class ) && class_exists( $class ) ? $this->container->make( $class ) : null;
+		$resolver = is_string( $class ) && class_exists( $class ) ? app()->make( $class ) : null;
 
 		if ( ! $resolver instanceof MediaResolver ) {
 			throw new InvalidArgumentException( sprintf(

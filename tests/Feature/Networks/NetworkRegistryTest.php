@@ -39,6 +39,16 @@ it( 'resolves a configured driver class through the container', function (): voi
 		->and( $registry->keys() )->toBe( [ 'example' ] );
 } );
 
+it( 'reads the networks config when asked, so a swapped config is seen (Octane)', function (): void {
+	$registry = app( NetworkRegistry::class );
+
+	app()->instance( 'config', clone config() );
+	config()->set( 'social-media.networks', [ 'example' => ExampleNetworkDriver::class ] );
+
+	expect( $registry->keys() )->toBe( [ 'example' ] )
+		->and( $registry->driver( 'example' ) )->toBeInstanceOf( ExampleNetworkDriver::class );
+} );
+
 it( 'throws a typed exception for an unknown key', function (): void {
 	$registry = app( NetworkRegistry::class );
 

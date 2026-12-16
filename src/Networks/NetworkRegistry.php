@@ -25,7 +25,9 @@ use Illuminate\Contracts\Container\Container;
  * Drivers come from `config( 'social-media.networks' )`, a map of key to driver
  * class, and from runtime registrations through extend(). A runtime
  * registration replaces a configured driver with the same key. Models, jobs and
- * the publisher only ever reach a network through driver().
+ * the publisher only ever reach a network through driver(). The config and
+ * the container are read when a driver is first resolved, never captured at
+ * construction, so the singleton stays current under Octane.
  *
  * @package    ArtisanPack_UI
  * @subpackage SocialMedia
@@ -51,17 +53,6 @@ class NetworkRegistry
 	 * @var array<string, NetworkDriver>
 	 */
 	protected array $resolved = [];
-
-	/**
-	 * Creates the registry.
-	 *
-	 * @since 1.0.0
-	 *
-	 * @param  Container  $container  The container drivers are built with.
-	 */
-	public function __construct( protected Container $container )
-	{
-	}
 
 	/**
 	 * Gets the driver for a network key.
@@ -150,7 +141,7 @@ class NetworkRegistry
 	protected function resolve( string $key ): NetworkDriver
 	{
 		if ( isset( $this->factories[ $key ] ) ) {
-			$driver = ( $this->factories[ $key ] )( $this->container );
+			$driver = ( $this->factories[ $key ] )( app() );
 		} else {
 			$configured = $this->configured();
 
@@ -164,7 +155,7 @@ class NetworkRegistry
 				throw InvalidNetworkDriverException::notADriver( $key, is_string( $class ) ? $class : get_debug_type( $class ) );
 			}
 
-			$driver = $this->container->make( $class );
+			$driver = app()->make( $class );
 		}
 
 		if ( ! $driver instanceof NetworkDriver ) {
@@ -189,7 +180,7 @@ class NetworkRegistry
 	 */
 	protected function configured(): array
 	{
-		$configured = $this->container->make( 'config' )->get( 'social-media.networks' ) ?? [];
+		$configured = config( 'social-media.networks' ) ?? [];
 
 		if ( ! is_array( $configured ) ) {
 			throw InvalidNetworkDriverException::invalidConfig();

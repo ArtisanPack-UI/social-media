@@ -43,6 +43,15 @@ describe( 'variables', function (): void {
 		expect( ( $this->text )( 'From {site}' ) )->toBe( 'From Example Site' );
 	} );
 
+	it( 'reads the app name and templates at render time, so a swapped config is seen (Octane)', function (): void {
+		$renderer = app( PostRenderer::class );
+
+		app()->instance( 'config', clone config() );
+		config( [ 'app.name' => 'Changed', 'social-media.templates.default' => 'Now from {site}' ] );
+
+		expect( $renderer->renderFor( Network::MASTODON, [] )->text )->toBe( 'Now from Changed' );
+	} );
+
 	it( 'leaves unknown placeholders as written', function (): void {
 		expect( ( $this->text )( '{title} {author} {Title} { title } {}', [ 'title' => 'Hello' ] ) )
 			->toBe( 'Hello {author} {Title} { title } {}' );
