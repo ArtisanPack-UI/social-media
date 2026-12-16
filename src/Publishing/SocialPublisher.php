@@ -241,7 +241,7 @@ class SocialPublisher
 	 *
 	 * @param  SocialPost  $post  The post.
 	 *
-	 * @throws IllegalTransitionException When the post isn't `held`.
+	 * @throws IllegalTransitionException When the post isn't `held`, or has no targets.
 	 *
 	 * @return SocialPost The post, now `scheduled`.
 	 */
@@ -249,6 +249,7 @@ class SocialPublisher
 	{
 		$this->transition( $post, 'release', function ( PostStatus $status ) use ( $post ): array {
 			$this->allow( $post, $status, 'release', [ PostStatus::Held ] );
+			$this->requireTargets( $post, $status, 'release' );
 
 			return [ 'status' => PostStatus::Scheduled, 'scheduled_at' => $this->now() ];
 		} );
@@ -855,8 +856,9 @@ class SocialPublisher
 	 * Rolls a `publishing` post up to its outcome once no target is `pending` or `publishing`.
 	 *
 	 * Every target `published` gives `published`. No segment published on any
-	 * target gives `failed`. Anything else, such as a half-sent thread, gives
-	 * `partial`. Fires PostPublished, PostFailed or PostPartiallyPublished.
+	 * target gives `failed`, and so does a post with no targets left, so the
+	 * reaper can always settle it. Anything else, such as a half-sent thread,
+	 * gives `partial`. Fires PostPublished, PostFailed or PostPartiallyPublished.
 	 *
 	 * @since 1.0.0
 	 *
@@ -879,13 +881,14 @@ class SocialPublisher
 			->pluck( 'aggregate', 'status' )
 			->map( static fn ( mixed $count ): int => (int) $count );
 
-		if ( $counts->isEmpty() || $counts->has( TargetStatus::Pending->value ) || $counts->has( TargetStatus::Publishing->value ) ) {
+		if ( $counts->has( TargetStatus::Pending->value ) || $counts->has( TargetStatus::Publishing->value ) ) {
 			return null;
 		}
 
 		$segments = $post->segments();
 
 		$outcome = match ( true ) {
+			$counts->isEmpty()                                                                                  => PostStatus::Failed,
 			[ TargetStatus::Published->value ] === $counts->keys()->all()                                       => PostStatus::Published,
 			$segments->where( $segments->qualifyColumn( 'status' ), SegmentStatus::Published->value )->exists() => PostStatus::Partial,
 			default                                                                                             => PostStatus::Failed,

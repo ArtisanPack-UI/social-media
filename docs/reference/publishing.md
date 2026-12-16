@@ -27,12 +27,12 @@ The first group of methods is for hosts. The second is used by the package's job
 | `schedule( SocialPost $post, DateTimeInterface $at )` | `SocialPost` | Schedules a `draft`, `scheduled` or `missed` post for a time in the future. Fires `PostScheduled`. |
 | `reschedule( SocialPost $post, DateTimeInterface $at )` | `SocialPost` | On a `draft`, moves its planned date (any time, and it doesn't become due). On a `scheduled` or `missed` post, schedules it for `$at`, which must be in the future, and fires `PostScheduled`. |
 | `hold( SocialPost $post )` | `SocialPost` | Moves a `draft` to `held`: it waits for `release()`, has no due time and never becomes `missed`. Fires `PostHeld`. |
-| `release( SocialPost $post )` | `SocialPost` | Makes a `held` post due now and queues it, even while the publishing gate is closed. Fires `PostReleased`. |
+| `release( SocialPost $post )` | `SocialPost` | Makes a `held` post with at least one target due now and queues it, even while the publishing gate is closed. Fires `PostReleased`. |
 | `cancel( SocialPost $post )` | `SocialPost` | Cancels a `draft`, `scheduled`, `held` or `missed` post. Its targets stay `pending`. Fires `PostCanceled`. |
 | `retryTarget( SocialPostTarget $target )` | `SocialPostTarget` | Requeues a `failed` or `skipped` target of a `partial` or `failed` post. See [Retrying a failed target](../reliability/retries-and-failures.md#retrying-a-failed-target). |
 | `duplicate( SocialPost $post )` | `SocialPost` | Copies a post in any status as a new `draft`, with its targets and segments loaded. Fires `PostCreated`. |
 
-`publishNow()`, `schedule()` and `hold()` throw `IllegalTransitionException` when the post has no targets. `schedule()` and `reschedule()` throw `InvalidArgumentException` when a due time isn't in the future. Times are converted to UTC.
+`publishNow()`, `schedule()`, `hold()` and `release()` throw `IllegalTransitionException` when the post has no targets. `schedule()` and `reschedule()` throw `InvalidArgumentException` when a due time isn't in the future. Times are converted to UTC.
 
 #### `publishNow()`
 
@@ -128,7 +128,7 @@ These carry out the transitions the jobs and reaper need. Claims and other compa
 | `segmentPublished( SocialPostSegment $segment, PublishedPost $published )` | `SocialPostSegment` | `publishing` → `published`, storing the network's id, URL and meta, and firing `SegmentPublished`. Completes the target after its last segment. |
 | `segmentRejected( SocialPostSegment $segment )` | `SocialPostSegment` | `publishing` → `pending` after the network definitely refused it. |
 | `completeTarget( SocialPostTarget $target )` | `bool` | Completes a target whose segments are all `published`, fires `TargetPublished` and rolls up the post. |
-| `rollUp( SocialPost $post )` | `PostStatus\|null` | Once no target is `pending` or `publishing`, moves a `publishing` post to `published`, `partial` or `failed` and fires the matching event. `null` when it isn't ready or another worker rolled it up. |
+| `rollUp( SocialPost $post )` | `PostStatus\|null` | Once no target is `pending` or `publishing`, moves a `publishing` post to `published`, `partial` or `failed` and fires the matching event. A `publishing` post with no targets left becomes `failed`. `null` when it isn't ready or another worker rolled it up. |
 | `touchStuckPost( SocialPost $post, DateTimeInterface $updatedBefore )` | `bool` | Moves a stuck `publishing` post's `updated_at` to now, so concurrent reaper runs act on it once. |
 
 ## PublishingSettings

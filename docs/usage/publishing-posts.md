@@ -87,7 +87,7 @@ $target = $post->targets()->firstOrFail();
 $target->setSegments( [ 'Updated text for this account.' ] );
 ```
 
-Content can change while the post is `draft`, `scheduled`, `held` or `missed`. That covers segments, links and adding or removing targets. `$post->isEditable()` tells you whether it can, so your editor can lock itself. Once a send starts, the content belongs to the publishing jobs, and any change throws `IllegalTransitionException`.
+Content can change while the post is `draft`, `scheduled`, `held` or `missed`. That covers segments, links and adding or removing targets, except that a `scheduled`, `held` or `missed` post must keep at least one target: deleting its last one throws `IllegalTransitionException`. `$post->isEditable()` tells you whether it can, so your editor can lock itself. Once a send starts, the content belongs to the publishing jobs, and any change throws `IllegalTransitionException`.
 
 After a `partial` or `failed` post, a `failed` or `skipped` target can still change its unpublished segments before you [retry it](#retry-a-failed-target). Its published segments must stay as they are, at the same positions, so pass them back unchanged:
 

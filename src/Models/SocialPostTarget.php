@@ -16,6 +16,7 @@ namespace ArtisanPackUI\SocialMedia\Models;
 use ArtisanPackUI\SocialMedia\Casts\UtcDateTime;
 use ArtisanPackUI\SocialMedia\Database\Factories\SocialPostTargetFactory;
 use ArtisanPackUI\SocialMedia\Database\Tables;
+use ArtisanPackUI\SocialMedia\Enums\PostStatus;
 use ArtisanPackUI\SocialMedia\Enums\TargetErrorKind;
 use ArtisanPackUI\SocialMedia\Enums\TargetStatus;
 use ArtisanPackUI\SocialMedia\Exceptions\IllegalTransitionException;
@@ -269,12 +270,14 @@ class SocialPostTarget extends Model
 	 * removing a target, or changing its post, account or link, once the post
 	 * can't be edited. Adding one is checked by SocialPost::addTarget(), and
 	 * new segments by setSegments(): creating rows directly isn't guarded, so
-	 * the factories can build posts in any status. These hooks read the post
-	 * without a lock; setSegments() and addTarget() lock it.
+	 * the factories can build posts in any status. A `scheduled`, `held` or
+	 * `missed` post's last target can't be removed, because the post would
+	 * have nothing to send. These hooks read the post without a lock;
+	 * setSegments() and addTarget() lock it.
 	 *
 	 * @since 1.0.0
 	 *
-	 * @throws IllegalTransitionException When the post isn't `draft`, `scheduled`, `held` or `missed`.
+	 * @throws IllegalTransitionException When the post isn't `draft`, `scheduled`, `held` or `missed`, or the last target of a post that isn't a draft is removed.
 	 *
 	 * @return void
 	 */
@@ -295,7 +298,18 @@ class SocialPostTarget extends Model
 		} );
 
 		static::deleting( static function ( self $target ): void {
-			EditGuard::ensurePostEditable( SocialPost::query()->findOrFail( $target->social_post_id ), 'removeTarget' );
+			$post = SocialPost::query()->findOrFail( $target->social_post_id );
+
+			EditGuard::ensurePostEditable( $post, 'removeTarget' );
+
+			$last = ! static::query()
+				->where( 'social_post_id', $target->social_post_id )
+				->whereKeyNot( $target->getKey() )
+				->exists();
+
+			if ( PostStatus::Draft !== $post->status && $last ) {
+				throw new IllegalTransitionException( $post, $post->status, 'removeTarget', 'a scheduled, held or missed post needs at least one target' );
+			}
 		} );
 	}
 
