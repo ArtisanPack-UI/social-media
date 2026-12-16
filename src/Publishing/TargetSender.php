@@ -614,6 +614,10 @@ class TargetSender
 	/**
 	 * Checks whether re-sending a segment whose earlier send may have landed is deduplicated by the network.
 	 *
+	 * Coverage is checked at the end of the send window, `now` plus the
+	 * PublishToTarget timeout, because the request reaches the network after
+	 * any media uploads, and the job can't outlive its timeout.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @param  NetworkClient      $client   The client.
@@ -627,7 +631,10 @@ class TargetSender
 			return false;
 		}
 
-		return $client->idempotency()->covers( $segment->first_attempted_at, CarbonImmutable::now( 'UTC' ) );
+		return $client->idempotency()->covers(
+			$segment->first_attempted_at,
+			CarbonImmutable::now( 'UTC' )->addSeconds( $this->publisher->settings()->sendTimeoutSeconds() ),
+		);
 	}
 
 	/**
@@ -753,6 +760,10 @@ class TargetSender
 	/**
 	 * Skips a target that failed send-time validation. A target another worker claimed first is left alone.
 	 *
+	 * When a segment is still `publishing` from an ambiguous attempt, the skip
+	 * is reported as `ambiguous`, with the "may have posted" warning ahead of
+	 * the reason, as fail() does for re-sends.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @param  SocialPostTarget  $target  The target.
@@ -762,8 +773,15 @@ class TargetSender
 	 */
 	protected function skip( SocialPostTarget $target, string $reason ): void
 	{
+		$kind = TargetErrorKind::Rejected;
+
+		if ( $target->segments()->where( 'status', SegmentStatus::Publishing->value )->exists() ) {
+			$kind   = TargetErrorKind::Ambiguous;
+			$reason = static::mayHavePostedMessage() . ' ' . $reason;
+		}
+
 		try {
-			$this->publisher->skipTarget( $target, $reason );
+			$this->publisher->skipTarget( $target, $reason, $kind );
 		} catch ( IllegalTransitionException ) {
 			return;
 		}

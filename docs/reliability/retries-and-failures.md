@@ -46,6 +46,8 @@ Before a target is claimed, it's validated against its network, and it's `skippe
 
 The target's `error` holds the reason, `error_kind` is `rejected`, and `TargetSkipped` fires. Fix the content or account, then retry the target.
 
+One exception: when a segment is still `publishing` from an earlier ambiguous send, the earlier send may have landed. The skip is then reported with `error_kind` `ambiguous`, and the error starts with "This may have posted. Check the account before retrying." ahead of the reason, so the author checks the account before retrying.
+
 ## Settings
 
 The retry settings live under `social-media.publishing` in `config/social-media.php`:

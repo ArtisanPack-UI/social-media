@@ -405,6 +405,57 @@ it( 'keeps the may-have-posted warning when the gate closes before a re-send', f
 		->error->toBe( TargetSender::mayHavePostedMessage() . ' Publishing is paused: Staging.' );
 } );
 
+it( 'keeps the may-have-posted warning when a target in doubt is skipped', function (): void {
+	Event::fake( [ TargetSkipped::class ] );
+
+	$target = publishingTarget();
+	$this->fake->failSegment( 0, FakeFailure::ambiguous( landed: true ) );
+
+	expect( runTarget( $target )->status )->toBe( TargetStatus::Pending );
+
+	forceStatus( $target->account, AccountStatus::Disconnected );
+
+	$target = runTarget( $target );
+
+	expect( $target )
+		->status->toBe( TargetStatus::Skipped )
+		->error_kind->toBe( TargetErrorKind::Ambiguous )
+		->error->toBe( TargetSender::mayHavePostedMessage() . ' The account is disconnected.' );
+	expect( segmentStatuses( $target ) )->toBe( [ SegmentStatus::Publishing ] );
+	Event::assertDispatched( TargetSkipped::class );
+} );
+
+it( 'checks a re-send\'s idempotency coverage at the end of the send window', function (): void {
+	$this->fake->withIdempotency( IdempotencyGuarantee::forSeconds( 3600 ) );
+	$timeout = SocialMedia::publisher()->settings()->sendTimeoutSeconds();
+
+	$late = publishingTarget( 'Late' );
+	$this->fake->failSegment( 0, FakeFailure::ambiguous( landed: true ) );
+	runTarget( $late );
+
+	$firstAttempt = $late->segments()->firstOrFail()->first_attempted_at;
+	CarbonImmutable::setTestNow( $firstAttempt->addSeconds( 3600 - $timeout + 1 ) );
+	forceStatus( $late->fresh(), TargetStatus::Pending, [ 'retry_at' => null ] );
+
+	expect( runTarget( $late ) )
+		->status->toBe( TargetStatus::Failed )
+		->error_kind->toBe( TargetErrorKind::Ambiguous );
+	expect( $this->fake->attempts( $late->segments()->firstOrFail()->idempotency_key ) )->toBe( 1 );
+
+	CarbonImmutable::setTestNow( CarbonImmutable::parse( '2026-12-14 12:00:00', 'UTC' ) );
+
+	$early = publishingTarget( 'Early' );
+	$this->fake->failSegment( 0, FakeFailure::ambiguous( landed: true ) );
+	runTarget( $early );
+
+	CarbonImmutable::setTestNow( $early->segments()->firstOrFail()->first_attempted_at->addSeconds( 60 ) );
+	forceStatus( $early->fresh(), TargetStatus::Pending, [ 'retry_at' => null ] );
+
+	expect( runTarget( $early )->status )->toBe( TargetStatus::Published );
+	expect( $this->fake->attempts( $early->segments()->firstOrFail()->idempotency_key ) )->toBe( 2 );
+	$this->fake->assertNotDoublePosted();
+} );
+
 it( 'reports a fresh refusal as rejected', function (): void {
 	$target = publishingTarget();
 	$this->fake->failSegment( 0, FakeFailure::rejected( 'Refused.' ) );

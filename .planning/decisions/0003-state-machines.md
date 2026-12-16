@@ -111,7 +111,7 @@ stateDiagram-v2
 | From | Trigger | To | Effects |
 |---|---|---|---|
 | `pending` | `PublishToTarget` claims | `publishing` | Sets `publishing_started_at`. Increments `attempts`, unless the previous attempt was rate-limited (see [Failure handling](#failure-handling)). |
-| `pending` | Send-time validation fails | `skipped` | Validation runs before the claim: capabilities (#4), account `disconnected`, or media missing from the resolver. Sets `error`, with `error_kind` `rejected`. Fires `TargetSkipped`. |
+| `pending` | Send-time validation fails | `skipped` | Validation runs before the claim: capabilities (#4), account `disconnected`, or media missing from the resolver. Sets `error`, with `error_kind` `rejected`. When a segment is still `publishing` from an ambiguous attempt, the skip reports `ambiguous` and the error starts with "This may have posted." Fires `TargetSkipped`. |
 | `publishing` | All segments `published` | `published` | Sets `published_at` and clears `publishing_started_at`. Fires `TargetPublished`. |
 | `publishing` | Retryable failure | `pending` | Clears `publishing_started_at`. The job is released with a delay (see [Failure handling](#failure-handling)). |
 | `publishing` | Terminal failure | `failed` | Clears `publishing_started_at`. Sets `error` and `error_kind`. Fires `TargetFailed`. |
@@ -147,8 +147,10 @@ A segment is one network post. Its status records **what the package knows** abo
 Before sending a segment that is still in `publishing` from an earlier attempt (outcome unknown), the job checks:
 
 ```php
-$client->idempotency()->covers( $segment->first_attempted_at, now( 'UTC' ) )
+$client->idempotency()->covers( $segment->first_attempted_at, now( 'UTC' )->addSeconds( $sendTimeoutSeconds ) )
 ```
+
+Coverage is checked against the end of the send window, not the moment of the check: the request reaches the network after the segment's media uploads, and a `PublishToTarget` run can't outlive its timeout. The reaper applies the same margin.
 
 - **Covered:** send again. The network deduplicates (Mastodon's `Idempotency-Key`, the Bluesky rkey and `getRecord` check).
 - **Not covered:** the target becomes `failed` with `error_kind` `ambiguous` and the message "This may have posted. Check the account before retrying." Tumblr always lands here.

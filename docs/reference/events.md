@@ -80,7 +80,7 @@ Fires when every segment of a target has published. It comes after the last segm
 
 ### `TargetSkipped`
 
-Fires when a target fails send-time validation and is never sent, such as text over the network's limit or images that can't be used. The target's `error` column says why. It adds nothing to `TargetEvent`.
+Fires when a target fails send-time validation and is never sent, such as text over the network's limit or images that can't be used. The target's `error` column says why. Its `error_kind` is `rejected`, or `ambiguous` when a segment's earlier send may have landed, in which case `error` starts with the "may have posted" warning. It adds nothing to `TargetEvent`.
 
 **Since:** 1.0.0
 

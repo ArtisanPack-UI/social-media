@@ -546,24 +546,28 @@ class SocialPublisher
 	/**
 	 * Skips a `pending` target that failed send-time validation, and fires TargetSkipped.
 	 *
+	 * The error kind is `rejected`, unless the caller knows a segment's earlier
+	 * send may have landed and reports it as `ambiguous`.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @param  SocialPostTarget  $target  The target.
 	 * @param  string            $error   Why it was skipped, ready to display.
+	 * @param  TargetErrorKind   $kind    The error kind to record.
 	 *
 	 * @throws IllegalTransitionException When the target isn't `pending`.
 	 *
 	 * @return SocialPostTarget The target, now `skipped`.
 	 */
-	public function skipTarget( SocialPostTarget $target, string $error ): SocialPostTarget
+	public function skipTarget( SocialPostTarget $target, string $error, TargetErrorKind $kind = TargetErrorKind::Rejected ): SocialPostTarget
 	{
-		$this->transition( $target, 'skipTarget', function ( TargetStatus $status ) use ( $target, $error ): array {
+		$this->transition( $target, 'skipTarget', function ( TargetStatus $status ) use ( $target, $error, $kind ): array {
 			$this->allow( $target, $status, 'skipTarget', [ TargetStatus::Pending ] );
 
 			return [
 				'status'     => TargetStatus::Skipped,
 				'error'      => $error,
-				'error_kind' => TargetErrorKind::Rejected,
+				'error_kind' => $kind,
 				'retry_at'   => null,
 			];
 		} );
