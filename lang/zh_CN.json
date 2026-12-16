@@ -25,7 +25,7 @@
     "Deleted :count follower snapshot.|Deleted :count follower snapshots.": "已删除 :count 个粉丝快照。",
     "Deleted :count migration record.|Deleted :count migration records.": "已删除 :count 条迁移记录。",
     "Deleted :count post metric.|Deleted :count post metrics.": "已删除 :count 条帖子指标。",
-    "Dispatched :dispatched due, :missed missed; reaper requeued :requeued, failed :failed, re-dispatched :redispatched and rolled up :rolled_up.": "已分派 :dispatched 个到期任务、:missed 个错过的任务；回收器重新入队 :requeued 个、标记失败 :failed 个、重新分派 :redispatched 个，并汇总 :rolled_up 个。",
+    "Dispatched :dispatched due, :missed missed; reaper requeued :requeued, failed :failed, re-dispatched :redispatched and rolled up :rolled_up.": "已分派 :dispatched 个到期任务，另有 :missed 个任务已错过（未分派）；回收器重新入队 :requeued 个、标记失败 :failed 个、重新分派 :redispatched 个，并汇总 :rolled_up 个。",
     "Dropped :count table.|Dropped :count tables.": "已删除 :count 个数据表。",
     "Enter an app password for the Bluesky account.": "请输入该 Bluesky 账户的应用专用密码。",
     "Image :item can't be found. It may have been deleted.": "找不到图片 :item。它可能已被删除。",

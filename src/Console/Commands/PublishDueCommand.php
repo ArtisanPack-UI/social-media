@@ -143,12 +143,15 @@ class PublishDueCommand extends Command
 			'current' => (int) $status->queueRetryAfter(),
 			'minimum' => $status->minimumRetryAfter(),
 		];
-		$warning = static fn ( ?string $locale = null ): string => __( 'The queue connection\'s retry_after (:current seconds) is shorter than a social media send can take. Set it to at least :minimum seconds in config/queue.php, or a long send is handed to a second worker and wastes an attempt.', $replace, $locale );
 
-		$this->components->warn( $warning() );
+		$this->components->warn( __( 'The queue connection\'s retry_after (:current seconds) is shorter than a social media send can take. Set it to at least :minimum seconds in config/queue.php, or a long send is handed to a second worker and wastes an attempt.', $replace ) );
 
 		if ( PublishingStatus::cache()->add( static::RETRY_AFTER_WARNING_KEY, true, 3600 ) ) {
-			Log::warning( $warning( 'en' ) );
+			Log::warning( sprintf(
+				'The queue connection\'s retry_after (%d seconds) is shorter than a social media send can take. Set it to at least %d seconds in config/queue.php, or a long send is handed to a second worker and wastes an attempt.',
+				$replace['current'],
+				$replace['minimum'],
+			) );
 		}
 	}
 

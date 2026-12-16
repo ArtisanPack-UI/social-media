@@ -25,7 +25,7 @@
     "Deleted :count follower snapshot.|Deleted :count follower snapshots.": ":count snapshot de seguidores excluído.|:count snapshots de seguidores excluídos.",
     "Deleted :count migration record.|Deleted :count migration records.": ":count registro de migração excluído.|:count registros de migração excluídos.",
     "Deleted :count post metric.|Deleted :count post metrics.": ":count métrica de publicação excluída.|:count métricas de publicação excluídas.",
-    "Dispatched :dispatched due, :missed missed; reaper requeued :requeued, failed :failed, re-dispatched :redispatched and rolled up :rolled_up.": ":dispatched pendentes e :missed atrasadas despachadas; o processo de recuperação reenfileirou :requeued, marcou como falhas :failed, despachou novamente :redispatched e consolidou :rolled_up.",
+    "Dispatched :dispatched due, :missed missed; reaper requeued :requeued, failed :failed, re-dispatched :redispatched and rolled up :rolled_up.": ":dispatched pendentes despachadas e :missed marcadas como perdidas sem despacho; o processo de recuperação reenfileirou :requeued, marcou como falhas :failed, despachou novamente :redispatched e consolidou :rolled_up.",
     "Dropped :count table.|Dropped :count tables.": ":count tabela removida.|:count tabelas removidas.",
     "Enter an app password for the Bluesky account.": "Digite uma senha de app para a conta do Bluesky.",
     "Image :item can't be found. It may have been deleted.": "Não foi possível encontrar a imagem :item. Ela pode ter sido excluída.",

@@ -244,6 +244,22 @@ it( 'warns about a retry_after shorter than a send, logging at most once an hour
 	Log::shouldHaveReceived( 'warning' )->twice();
 } );
 
+it( 'logs the retry_after warning in English whatever the console locale', function (): void {
+	config( [
+		'social-media.queue.connection'        => 'short',
+		'queue.connections.short'              => [ 'driver' => 'database', 'table' => 'jobs', 'retry_after' => 90 ],
+	] );
+	app()->setLocale( 'es' );
+	Log::spy();
+
+	$this->artisan( 'social-media:publish-due' )
+		->expectsOutputToContain( 'retry_after' )
+		->doesntExpectOutputToContain( 'is shorter than a social media send can take' )
+		->assertSuccessful();
+
+	Log::shouldHaveReceived( 'warning' )->once()->with( 'The queue connection\'s retry_after (90 seconds) is shorter than a social media send can take. Set it to at least 870 seconds in config/queue.php, or a long send is handed to a second worker and wastes an attempt.' );
+} );
+
 it( 'does not warn when retry_after outlasts a send', function (): void {
 	config( [
 		'social-media.queue.connection'        => 'long',

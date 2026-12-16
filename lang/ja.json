@@ -25,7 +25,7 @@
     "Deleted :count follower snapshot.|Deleted :count follower snapshots.": "フォロワーのスナップショットを :count 件削除しました。",
     "Deleted :count migration record.|Deleted :count migration records.": "マイグレーションレコードを :count 件削除しました。",
     "Deleted :count post metric.|Deleted :count post metrics.": "投稿メトリクスを :count 件削除しました。",
-    "Dispatched :dispatched due, :missed missed; reaper requeued :requeued, failed :failed, re-dispatched :redispatched and rolled up :rolled_up.": "期限到来分 :dispatched 件と見逃し分 :missed 件をディスパッチしました。リーパーは :requeued 件を再キューし、:failed 件を失敗とし、:redispatched 件を再ディスパッチし、:rolled_up 件を集計しました。",
+    "Dispatched :dispatched due, :missed missed; reaper requeued :requeued, failed :failed, re-dispatched :redispatched and rolled up :rolled_up.": "期限到来分 :dispatched 件をディスパッチし、:missed 件を見逃しとして記録しました（ディスパッチなし）。リーパーは :requeued 件を再キューし、:failed 件を失敗とし、:redispatched 件を再ディスパッチし、:rolled_up 件を集計しました。",
     "Dropped :count table.|Dropped :count tables.": "テーブルを :count 個削除しました。",
     "Enter an app password for the Bluesky account.": "Bluesky アカウントのアプリパスワードを入力してください。",
     "Image :item can't be found. It may have been deleted.": "画像 :item が見つかりません。削除された可能性があります。",
