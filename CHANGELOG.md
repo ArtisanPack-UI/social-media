@@ -4,6 +4,8 @@ All notable changes to this package are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-16
+
 ### Added
 
 - Package skeleton: service provider, `config/social-media.php` with queue settings, automatic migration loading, and the `SocialMedia` facade.
@@ -28,3 +30,24 @@ All notable changes to this package are documented here. The format is based on 
 - `SocialMedia::status()->retryAfterIsTooShort()`, with `queueRetryAfter()` and `minimumRetryAfter()`, checks that the queue connection's `retry_after` outlasts a send (`PublishingSettings::sendTimeoutSeconds()`, also the new source of `PublishToTarget::$timeout`, plus 30 seconds). `social-media:publish-due` warns while it's too short, in its output every run and in the log at most once an hour.
 - Documentation in `docs/` to the org documentation standard: installation and configuration, connecting each network, publishing, scheduling and threads, reliability, metrics, testing with `FakeSocialNetwork`, adding a network, and a complete reference. Classes that are plumbing rather than API (casts, image engines, network transport and upload helpers, the target sender and reaper) are now tagged `@internal`. The docs-lint workflow also runs when `src/`, `resources/` or `composer.json` change.
 - Translations. Every message the package shows an administrator (failure and reconnect reasons stored on targets and accounts, content violations, and console command output) goes through `__()` or `trans_choice()`, and the package ships JSON catalogues in `lang/` for `en`, `es`, `fr`, `de`, `pt_BR`, `ja`, `zh_CN`, `it` and `ar` (machine translated, pending review by fluent speakers). The catalogues load in the service provider's `register()`, and `php artisan vendor:publish --tag=social-media-lang` copies them to `lang/vendor/social-media`, where a host can override single strings. Console counts are now pluralized, so `social-media:prune-metrics` and `social-media:teardown` report "Deleted 1 post metric." and "Dropped 6 tables. Deleted 6 migration records."
+- Posts carry a language. The new nullable `language` column on `social_posts` (a BCP-47 tag such as `en` or `pt-BR`, trimmed, empty stored as null, at most 35 characters) reaches the networks as `PublishRequest::$language`: Bluesky sends it as `langs`, Mastodon as `language`, and Tumblr ignores it. The factory gains `inLanguage()`, and `FakePost::language()` reports what was sent.
+- A non-blocking `alt_text_missing` violation from `ContentValidator::validateMedia()` for every image with no alt text on a network that takes it. In a thread, skip and failure reasons now begin with "Post N:", so the host can say which post broke a limit.
+- Images that already fit have their metadata removed without re-encoding by the new `MetadataStripper`: EXIF and XMP (GPS included), IPTC, comments and PNG/WebP text chunks are dropped, ICC profiles kept, and a JPEG's orientation kept in a minimal EXIF block. Images whose header declares over 100 million pixels, or GIFs whose frames add up to over 400 million, are refused before decoding, with GD and with Imagick, whose decoder must also match the checked type.
+- Bluesky handle lookups over DNS have a time budget, the new `social-media.bluesky.dns_timeout` setting (`SOCIAL_BLUESKY_DNS_TIMEOUT`, 2 seconds), and `TxtResolver` is public so a host can bind its own. A Bluesky session the PDS reports as not active (a deactivated, migrated, suspended or taken-down account) is an authentication failure, so the account moves to `reconnect_required`. Link-card pages in other charsets are converted to UTF-8. On Mastodon, the handle uses the account's own domain when the instance is served from a subdomain of it, and one empty metrics batch no longer switches later batches to one request per status.
+- The package requires `ext-curl` and suggests `ext-imagick`, `ext-gd`, `ext-intl` and `ext-exif`. The docs add a translations page, escaping guidance for strings that come from the networks, and accessible Blade examples for metrics.
+
+### Security
+
+- Secrets are kept out of stack traces and debug output. App passwords, access and refresh tokens, client secrets, OAuth codes and PKCE verifiers, and the request options and headers that carry them, are marked `#[\SensitiveParameter]`, and auth payloads and app credentials redact them in `__debugInfo()`.
+- A post URL a network reports is stored as `external_url` only when it's http(s), so a `javascript:` URL from a Mastodon instance can't reach a host's links.
+- `SafeHttp` checks that each pinned request connected to the address it checked, and refuses a transport that can't confirm it (`pin_unavailable`).
+
+### Fixed
+
+- A `scheduled`, `held` or `missed` post can't lose its last target, `release()` requires one, and a `publishing` post with no targets fails instead of staying `publishing` forever. A post can't be deleted while it's `publishing`.
+- A target skipped while one of its segments may already have posted keeps the "This may have posted" warning, and the re-send check leaves room for the length of the send, so a retry can't post twice after the network's idempotency window closes.
+- `retryTarget()` works while another target of the same post is retrying, a transition re-reads a stale in-memory status instead of refusing, `segmentPublished()` is idempotent and takes its row locks in the same order as the failure paths, and a transition that writes the values a row already holds succeeds on MySQL, which reports changed rows, not matched ones.
+- A grace of 0 minutes no longer makes every post `missed`. A long thread hands its remaining segments to a new job before its timeout, without spending an attempt. Retry delays are capped at 15 minutes for SQS, and a retry job that arrives early waits instead of being consumed.
+- A DNS failure for a Mastodon instance or Bluesky PDS is retryable, as it already was for Tumblr.
+- A later same-day metrics sync that reports no follower count keeps the earlier count. With no accounts given, the metrics aggregator filters with a subquery rather than binding every account id.
+- `PostRenderer`, `NetworkRegistry` and `MediaResolvers` read the config and container when used, not when built, so they don't go stale under Octane.
