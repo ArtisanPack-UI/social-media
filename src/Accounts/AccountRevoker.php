@@ -20,6 +20,7 @@ use ArtisanPackUI\SocialMedia\Networks\Contracts\RevokesAuth;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\NetworkException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\UnknownNetworkException;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
+use ArtisanPackUI\SocialMedia\Support\Translations;
 use Throwable;
 
 /**
@@ -255,6 +256,6 @@ class AccountRevoker
 	{
 		report( $exception );
 
-		return [ self::FAILED, __( 'Unexpected :exception; see the application log.', [ 'exception' => $exception::class ] ) ];
+		return [ self::FAILED, Translations::line( 'Unexpected :exception; see the application log.', [ 'exception' => $exception::class ] ) ];
 	}
 }

@@ -21,6 +21,7 @@ use ArtisanPackUI\SocialMedia\Models\SocialPost;
 use ArtisanPackUI\SocialMedia\Publishing\PublishingStatus;
 use ArtisanPackUI\SocialMedia\Publishing\Reaper;
 use ArtisanPackUI\SocialMedia\Publishing\SocialPublisher;
+use ArtisanPackUI\SocialMedia\Support\Translations;
 use Carbon\CarbonImmutable;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Bus;
@@ -144,7 +145,7 @@ class PublishDueCommand extends Command
 			'minimum' => $status->minimumRetryAfter(),
 		];
 
-		$this->components->warn( __( 'The queue connection\'s retry_after (:current seconds) is shorter than a social media send can take. Set it to at least :minimum seconds in config/queue.php, or a long send is handed to a second worker and wastes an attempt.', $replace ) );
+		$this->components->warn( Translations::line( 'The queue connection\'s retry_after (:current seconds) is shorter than a social media send can take. Set it to at least :minimum seconds in config/queue.php, or a long send is handed to a second worker and wastes an attempt.', $replace ) );
 
 		if ( PublishingStatus::cache()->add( static::RETRY_AFTER_WARNING_KEY, true, 3600 ) ) {
 			Log::warning( sprintf(
