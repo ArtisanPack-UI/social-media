@@ -73,7 +73,7 @@ Each network shows links in its own way, set by its capabilities:
 | Bluesky | A link card the client builds. | A card from the target's `link` and `link_preview`. With an empty `link_preview`, the package reads the page's Open Graph tags instead. |
 | Tumblr | A native link block. | A link block from the target's `link` and `link_preview`. |
 
-The card always goes with the first segment of a thread. Bluesky can't show a card and images in the same post, so when the first segment has images the card is dropped, and validation reports `link_card_dropped`. That violation is the only one that doesn't block the post.
+The card always goes with the first segment of a thread. Bluesky can't show a card and images in the same post, so when the first segment has images the card is dropped, and validation reports `link_card_dropped`. That violation and `alt_text_missing` (an image without alt text, see [Adding images](adding-images.md#check-images-before-sending)) are the only ones that don't block the post.
 
 `image_media_id` in the preview is a media id your [media resolver](../installation/media-resolver.md) understands. Bluesky uses it as the card's thumbnail.
 

@@ -10,6 +10,7 @@ use ArtisanPackUI\SocialMedia\Jobs\PublishToTarget;
 use ArtisanPackUI\SocialMedia\Media\ImagePreparer;
 use ArtisanPackUI\SocialMedia\Models\SocialPostTarget;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyCapabilities;
+use ArtisanPackUI\SocialMedia\Networks\Capabilities\Violation;
 use ArtisanPackUI\SocialMedia\Networks\Data\PreparedMedia;
 use ArtisanPackUI\SocialMedia\Publishing\TargetSender;
 use ArtisanPackUI\SocialMedia\Support\ResolvedMedia;
@@ -104,6 +105,20 @@ it( 'sends each segment\'s images, prepared for the network, and deletes the tem
 		->and( file_exists( $media[0]->path ) )->toBeFalse()
 		->and( file_exists( $wide ) )->toBeFalse()
 		->and( file_exists( $kept ) )->toBeTrue();
+} );
+
+it( 'publishes an image without alt text, which validation only reports as advice', function (): void {
+	$path           = imageFixture( 10, 10 );
+	$this->resolved = [ 'bare' => fn (): ResolvedMedia => resolvedFixture( $path ) ];
+
+	$target = publishingTarget();
+	whileEditable( $target, fn () => $target->setSegments( [ [ 'body' => 'Look', 'media' => [ imageItem( 'bare' ) ] ] ] ) );
+
+	$violations = SocialMedia::validator()->validateMedia( BlueskyCapabilities::make(), [ [ 'body' => 'Look', 'media' => [ imageItem( 'bare' ) ] ] ] );
+
+	expect( array_map( static fn ( Violation $violation ): string => $violation->code, $violations ) )->toBe( [ Violation::ALT_TEXT_MISSING ] )
+		->and( runMediaTarget( $target )->status )->toBe( TargetStatus::Published )
+		->and( $this->fake->posts()[0]->request->media[0]->altText )->toBeNull();
 } );
 
 it( 'skips a target whose image no longer exists', function (): void {

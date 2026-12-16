@@ -19,8 +19,8 @@ use JsonSerializable;
  * One way a target's content breaks a network's limits.
  *
  * The code is a stable string a host can switch on. The message is translated
- * and ready to display. Any violation other than `link_card_dropped` blocks the
- * target at compose time and skips it at send time.
+ * and ready to display. Any violation other than `link_card_dropped` and
+ * `alt_text_missing` blocks the target at compose time and skips it at send time.
  *
  * @package    ArtisanPack_UI
  * @subpackage SocialMedia
@@ -147,6 +147,17 @@ final readonly class Violation implements JsonSerializable
 	public const LINK_CARD_DROPPED = 'link_card_dropped';
 
 	/**
+	 * An image has no alt text, from the segment or the media resolver, on a network that supports it. `index` is the 0-based media index. Informational only.
+	 *
+	 * Only ContentValidator::validateMedia() reports it, at compose time.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var string
+	 */
+	public const ALT_TEXT_MISSING = 'alt_text_missing';
+
+	/**
 	 * Creates the violation.
 	 *
 	 * @since 1.0.0
@@ -224,7 +235,7 @@ final readonly class Violation implements JsonSerializable
 	}
 
 	/**
-	 * Checks whether the violation blocks the target. Only `link_card_dropped` doesn't.
+	 * Checks whether the violation blocks the target. Only `link_card_dropped` and `alt_text_missing` don't.
 	 *
 	 * @since 1.0.0
 	 *
@@ -232,7 +243,7 @@ final readonly class Violation implements JsonSerializable
 	 */
 	public function isBlocking(): bool
 	{
-		return self::LINK_CARD_DROPPED !== $this->code;
+		return self::LINK_CARD_DROPPED !== $this->code && self::ALT_TEXT_MISSING !== $this->code;
 	}
 
 	/**
@@ -303,6 +314,7 @@ final readonly class Violation implements JsonSerializable
 			self::ALT_TEXT_TOO_LONG      => __( 'The alt text for image :item is :actual characters long. The limit is :limit.', $replace ),
 			self::THREAD_UNSUPPORTED     => __( 'This network doesn\'t support threads. Combine the posts into one.' ),
 			self::LINK_CARD_DROPPED      => __( 'The link preview won\'t be shown, because the post has images.' ),
+			self::ALT_TEXT_MISSING       => __( 'Image :item has no alt text, so people using screen readers won\'t know what it shows.', $replace ),
 			default                      => __( 'The post breaks one of this network\'s limits.' ),
 		};
 

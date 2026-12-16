@@ -29,6 +29,7 @@
     "Dropped :count table.|Dropped :count tables.": "Se eliminó :count tabla.|Se eliminaron :count tablas.",
     "Enter an app password for the Bluesky account.": "Introduzca una contraseña de aplicación para la cuenta de Bluesky.",
     "Image :item can't be found. It may have been deleted.": "No se encuentra la imagen :item. Es posible que se haya eliminado.",
+    "Image :item has no alt text, so people using screen readers won't know what it shows.": "La imagen :item no tiene texto alternativo, así que las personas que usan lectores de pantalla no sabrán qué muestra.",
     "Image :item is too large for this network, even after resizing.": "La imagen :item es demasiado grande para esta red, incluso después de redimensionarla.",
     "It holds :count account.|It holds :count accounts.": "Contiene :count cuenta.|Contiene :count cuentas.",
     "Line :line is :actual characters long. The limit for one line is :limit.": "La línea :line tiene :actual caracteres. El límite para una línea es :limit.",

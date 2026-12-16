@@ -6,8 +6,10 @@ use ArtisanPackUI\SocialMedia\Contracts\MediaResolver;
 use ArtisanPackUI\SocialMedia\Facades\SocialMedia;
 use ArtisanPackUI\SocialMedia\Media\MediaResolvers;
 use ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyCapabilities;
+use ArtisanPackUI\SocialMedia\Networks\Capabilities\Feature;
 use ArtisanPackUI\SocialMedia\Networks\Capabilities\Violation;
 use ArtisanPackUI\SocialMedia\Networks\Mastodon\MastodonCapabilities;
+use ArtisanPackUI\SocialMedia\Networks\NetworkCapabilities;
 use ArtisanPackUI\SocialMedia\Support\ResolvedMedia;
 use Tests\Fixtures\ArrayMediaResolver;
 
@@ -64,7 +66,7 @@ it( 'needs no resolver for a target without images', function (): void {
 
 it( 'makes the resolver from a class string in the config', function (): void {
 	config( [ 'social-media.media.resolver' => ArrayMediaResolver::class ] );
-	ArrayMediaResolver::$media['42'] = resolvedFixture( imageFixture( 10, 10 ) );
+	ArrayMediaResolver::$media['42'] = resolvedFixture( imageFixture( 10, 10 ), 'A test image' );
 
 	expect( app( MediaResolvers::class )->resolver() )->toBeInstanceOf( ArrayMediaResolver::class )
 		->and( SocialMedia::validator()->validateMedia( MastodonCapabilities::make(), imageSegment( [ [ 'media_id' => '42' ] ] ) ) )->toBe( [] )
@@ -93,7 +95,7 @@ it( 'prefers a closure registered at runtime over the config, and can remove it'
 	SocialMedia::resolveMediaUsing( function ( int|string $mediaId ) use ( &$asked, $path ): ResolvedMedia {
 		$asked[] = $mediaId;
 
-		return resolvedFixture( $path );
+		return resolvedFixture( $path, 'A test image' );
 	} );
 
 	expect( SocialMedia::validator()->validateMedia( MastodonCapabilities::make(), imageSegment( [ [ 'media_id' => '7' ], [ 'media_id' => 8 ] ] ) ) )->toBe( [] )
@@ -114,7 +116,7 @@ it( 'rejects a closure that returns something other than ResolvedMedia', functio
 it( 'reports media the resolver can\'t find, or items without an id', function (): void {
 	$path = imageFixture( 10, 10 );
 
-	SocialMedia::resolveMediaUsing( fn ( string $id ): ?ResolvedMedia => '1' === $id ? resolvedFixture( $path ) : null );
+	SocialMedia::resolveMediaUsing( fn ( string $id ): ?ResolvedMedia => '1' === $id ? resolvedFixture( $path, 'A test image' ) : null );
 
 	$violations = SocialMedia::validator()->validateMedia( MastodonCapabilities::make(), [
 		...imageSegment( [ [ 'media_id' => '1' ], [ 'media_id' => 'gone' ] ] ),
@@ -187,7 +189,7 @@ it( 'deletes the resolver\'s temporary files after validating, and keeps the oth
 	$temporary = imageFixture( 400, 100 );
 	$kept      = imageFixture( 400, 100 );
 
-	SocialMedia::resolveMediaUsing( fn ( string $id ): ResolvedMedia => resolvedFixture( 'temp' === $id ? $temporary : $kept, temporary: 'temp' === $id ) );
+	SocialMedia::resolveMediaUsing( fn ( string $id ): ResolvedMedia => resolvedFixture( 'temp' === $id ? $temporary : $kept, 'A test image', temporary: 'temp' === $id ) );
 
 	$before     = glob( sys_get_temp_dir() . '/social-media-*' ) ?: [];
 	$violations = SocialMedia::validator()->validateMedia( BlueskyCapabilities::make(), imageSegment( [ [ 'media_id' => 'temp' ], [ 'media_id' => 'kept' ] ] ) );
@@ -196,4 +198,39 @@ it( 'deletes the resolver\'s temporary files after validating, and keeps the oth
 		->and( file_exists( $temporary ) )->toBeFalse()
 		->and( file_exists( $kept ) )->toBeTrue()
 		->and( glob( sys_get_temp_dir() . '/social-media-*' ) ?: [] )->toBe( $before );
+} );
+
+it( 'reports an image without alt text, without blocking the post', function (): void {
+	$path = imageFixture( 10, 10 );
+
+	SocialMedia::resolveMediaUsing( fn ( string $id ): ResolvedMedia => resolvedFixture( $path, 'default' === $id ? 'The library\'s alt text' : null ) );
+
+	$violations = SocialMedia::validator()->validateMedia( MastodonCapabilities::make(), imageSegment( [
+		[ 'media_id' => 'bare' ],
+		[ 'media_id' => 'bare', 'alt_text' => 'My own alt text' ],
+		[ 'media_id' => 'default' ],
+		[ 'media_id' => 'bare', 'alt_text' => '  ' ],
+	] ) );
+
+	expect( mediaViolations( $violations ) )->toBe( [
+		[ Violation::ALT_TEXT_MISSING, 0, 0 ],
+		[ Violation::ALT_TEXT_MISSING, 0, 3 ],
+	] )
+		->and( $violations[0]->isBlocking() )->toBeFalse()
+		->and( $violations[0]->message )->toBe( 'Image 1 has no alt text, so people using screen readers won\'t know what it shows.' );
+} );
+
+it( 'doesn\'t ask for alt text on a network without it', function (): void {
+	SocialMedia::resolveMediaUsing( fn (): ResolvedMedia => resolvedFixture( imageFixture( 10, 10 ) ) );
+
+	$capabilities = MastodonCapabilities::make();
+	$capabilities = new NetworkCapabilities(
+		$capabilities->network,
+		$capabilities->text,
+		$capabilities->media,
+		$capabilities->link,
+		array_values( array_filter( $capabilities->features, static fn ( string $feature ): bool => Feature::ALT_TEXT !== $feature ) ),
+	);
+
+	expect( SocialMedia::validator()->validateMedia( $capabilities, imageSegment( [ [ 'media_id' => '1' ] ] ) ) )->toBe( [] );
 } );

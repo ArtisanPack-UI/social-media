@@ -29,6 +29,7 @@
     "Dropped :count table.|Dropped :count tables.": "Dropped :count table.|Dropped :count tables.",
     "Enter an app password for the Bluesky account.": "Enter an app password for the Bluesky account.",
     "Image :item can't be found. It may have been deleted.": "Image :item can't be found. It may have been deleted.",
+    "Image :item has no alt text, so people using screen readers won't know what it shows.": "Image :item has no alt text, so people using screen readers won't know what it shows.",
     "Image :item is too large for this network, even after resizing.": "Image :item is too large for this network, even after resizing.",
     "It holds :count account.|It holds :count accounts.": "It holds :count account.|It holds :count accounts.",
     "Line :line is :actual characters long. The limit for one line is :limit.": "Line :line is :actual characters long. The limit for one line is :limit.",

@@ -29,6 +29,7 @@
     "Dropped :count table.|Dropped :count tables.": "テーブルを :count 個削除しました。",
     "Enter an app password for the Bluesky account.": "Bluesky アカウントのアプリパスワードを入力してください。",
     "Image :item can't be found. It may have been deleted.": "画像 :item が見つかりません。削除された可能性があります。",
+    "Image :item has no alt text, so people using screen readers won't know what it shows.": "画像 :item に代替テキストがないため、スクリーンリーダーの利用者には何が写っているかわかりません。",
     "Image :item is too large for this network, even after resizing.": "画像 :item は、サイズを変更してもこのネットワークには大きすぎます。",
     "It holds :count account.|It holds :count accounts.": "これには :count 件のアカウントが含まれています。",
     "Line :line is :actual characters long. The limit for one line is :limit.": ":line 行目の長さは :actual 文字です。1 行の上限は :limit 文字です。",

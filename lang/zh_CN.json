@@ -29,6 +29,7 @@
     "Dropped :count table.|Dropped :count tables.": "已删除 :count 个数据表。",
     "Enter an app password for the Bluesky account.": "请输入该 Bluesky 账户的应用专用密码。",
     "Image :item can't be found. It may have been deleted.": "找不到图片 :item。它可能已被删除。",
+    "Image :item has no alt text, so people using screen readers won't know what it shows.": "图片 :item 没有替代文本，使用屏幕阅读器的用户将无法知道图片内容。",
     "Image :item is too large for this network, even after resizing.": "即使调整大小后，图片 :item 对此网络来说仍然过大。",
     "It holds :count account.|It holds :count accounts.": "其中包含 :count 个账户。",
     "Line :line is :actual characters long. The limit for one line is :limit.": "第 :line 行长 :actual 个字符。单行上限为 :limit 个字符。",
