@@ -6,6 +6,7 @@ use ArtisanPackUI\SocialMedia\Enums\PostStatus;
 use ArtisanPackUI\SocialMedia\Enums\TargetStatus;
 use ArtisanPackUI\SocialMedia\Events\PostCanceled;
 use ArtisanPackUI\SocialMedia\Events\PostCreated;
+use ArtisanPackUI\SocialMedia\Events\PostFailed;
 use ArtisanPackUI\SocialMedia\Events\PostHeld;
 use ArtisanPackUI\SocialMedia\Events\PostMissed;
 use ArtisanPackUI\SocialMedia\Events\PostReleased;
@@ -13,7 +14,9 @@ use ArtisanPackUI\SocialMedia\Events\PostScheduled;
 use ArtisanPackUI\SocialMedia\Exceptions\IllegalTransitionException;
 use ArtisanPackUI\SocialMedia\Facades\SocialMedia;
 use ArtisanPackUI\SocialMedia\Jobs\PublishSocialPost;
+use ArtisanPackUI\SocialMedia\Models\SocialAccount;
 use ArtisanPackUI\SocialMedia\Models\SocialPost;
+use ArtisanPackUI\SocialMedia\Publishing\Reaper;
 use ArtisanPackUI\SocialMedia\Publishing\SocialPublisher;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -371,4 +374,59 @@ it( 'claims a post that is due', function (): void {
 	forceStatus( $post, PostStatus::Scheduled, [ 'scheduled_at' => CarbonImmutable::now( 'UTC' ) ] );
 
 	expect( app( SocialPublisher::class )->claim( $post ) )->toBeTrue();
+} );
+
+it( 'refuses to delete the only target of a post that is due, held or missed', function ( PostStatus $status ): void {
+	$post = postWithTarget( $status );
+
+	expect( fn () => $post->targets()->firstOrFail()->delete() )
+		->toThrow( IllegalTransitionException::class, 'needs at least one target' );
+	expect( $post->targets()->count() )->toBe( 1 );
+} )->with( [ PostStatus::Scheduled, PostStatus::Held, PostStatus::Missed ] );
+
+it( 'still deletes a target of a due post when another is left, and the last target of a draft', function (): void {
+	$post = postWithTarget( PostStatus::Draft );
+	$post->addTarget( SocialAccount::factory()->create(), 'Second' );
+	forceStatus( $post, PostStatus::Scheduled );
+
+	$post->targets()->orderBy( 'id' )->firstOrFail()->delete();
+
+	forceStatus( $post, PostStatus::Draft );
+	$post->targets()->firstOrFail()->delete();
+
+	expect( $post->targets()->count() )->toBe( 0 );
+} );
+
+it( 'refuses to release a held post with no targets', function (): void {
+	$post = forceStatus( SocialPost::factory()->create(), PostStatus::Held );
+
+	expect( fn () => app( SocialPublisher::class )->release( $post ) )
+		->toThrow( IllegalTransitionException::class, 'the post has no targets' );
+	expect( $post->fresh()->status )->toBe( PostStatus::Held );
+	Bus::assertNothingDispatched();
+} );
+
+it( 'fails a publishing post with no targets, so the reaper can settle it', function (): void {
+	Event::fake( [ PostFailed::class ] );
+	$post = forceStatus( SocialPost::factory()->create(), PostStatus::Publishing );
+
+	expect( app( SocialPublisher::class )->rollUp( $post ) )->toBe( PostStatus::Failed )
+		->and( $post->fresh()->status )->toBe( PostStatus::Failed );
+	Event::assertDispatched( PostFailed::class );
+
+	$stuck = forceStatus( SocialPost::factory()->create(), PostStatus::Publishing );
+	SocialPost::query()->whereKey( $stuck->id )->toBase()->update( [ 'updated_at' => '2026-12-14 11:00:00' ] );
+
+	expect( app( Reaper::class )->reap() )->toMatchArray( [ 'rolled_up' => 1 ] )
+		->and( $stuck->fresh()->status )->toBe( PostStatus::Failed );
+} );
+
+it( 're-reads the row when the in-memory status refuses an action the stored status allows', function (): void {
+	$post = postWithTarget();
+	$post->setRawAttributes( [ 'status' => PostStatus::Publishing->value ] + $post->getAttributes() );
+
+	app( SocialPublisher::class )->cancel( $post );
+
+	expect( $post->status )->toBe( PostStatus::Canceled )
+		->and( $post->fresh()->status )->toBe( PostStatus::Canceled );
 } );

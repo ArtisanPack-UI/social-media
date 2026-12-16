@@ -151,7 +151,7 @@ The constructor takes internal classes; resolve the driver through the registry.
 
 `ArtisanPackUI\SocialMedia\Networks\Mastodon\MastodonClient`
 
-Publishes to, reads from and deletes on one Mastodon account. Implements `NetworkClient` and `SupportsThreads`. Built by `MastodonDriver::client()`; get one through [`AccountCredentials::client()`](accounts.md#accountcredentials) so its credentials are fresh. It reads the account's credentials on every call and never writes the account.
+Publishes to, reads from and deletes on one Mastodon account. Implements `NetworkClient` and `SupportsThreads`. A post's language, when set, is sent as the status's `language`. Built by `MastodonDriver::client()`; get one through [`AccountCredentials::client()`](accounts.md#accountcredentials) so its credentials are fresh. It reads the account's credentials on every call and never writes the account.
 
 **Since:** 1.0.0
 
@@ -320,7 +320,7 @@ The constructor takes internal classes; resolve the driver through the registry.
 
 `ArtisanPackUI\SocialMedia\Networks\Bluesky\BlueskyClient`
 
-Publishes to, reads from and deletes on one Bluesky account. Implements `NetworkClient` and `SupportsThreads`. Built by `BlueskyDriver::client()`.
+Publishes to, reads from and deletes on one Bluesky account. Implements `NetworkClient` and `SupportsThreads`. A post's language, when set, is sent as the record's `langs`, which drives Bluesky's language feeds and filters. Built by `BlueskyDriver::client()`.
 
 Posts are written under a record key derived from the segment's idempotency key, and carry that key in the `artisanpackIdempotencyKey` field. Before writing, the client looks the key up: a record the segment made on an earlier attempt is returned instead of posting again, so the idempotency guarantee is permanent. An expired access JWT is reported as an `AuthenticationException` without a call, so the caller refreshes.
 
@@ -552,7 +552,7 @@ The constructor takes internal classes; resolve the driver through the registry.
 
 `ArtisanPackUI\SocialMedia\Networks\Tumblr\TumblrClient`
 
-Publishes to, reads from and deletes on one Tumblr blog, identified by its UUID. Implements `NetworkClient` but not `SupportsThreads`: Tumblr has no threads. Built by `TumblrDriver::client()`. Tumblr takes no idempotency key, so an ambiguous post fails its target with "This may have posted" rather than being sent again.
+Publishes to, reads from and deletes on one Tumblr blog, identified by its UUID. Implements `NetworkClient` but not `SupportsThreads`: Tumblr has no threads. Tumblr has no post language, so a post's `language` isn't sent. Built by `TumblrDriver::client()`. Tumblr takes no idempotency key, so an ambiguous post fails its target with "This may have posted" rather than being sent again.
 
 **Since:** 1.0.0
 

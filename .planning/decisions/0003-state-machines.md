@@ -111,7 +111,7 @@ stateDiagram-v2
 | From | Trigger | To | Effects |
 |---|---|---|---|
 | `pending` | `PublishToTarget` claims | `publishing` | Sets `publishing_started_at`. Increments `attempts`, unless the previous attempt was rate-limited (see [Failure handling](#failure-handling)). |
-| `pending` | Send-time validation fails | `skipped` | Validation runs before the claim: capabilities (#4), account `disconnected`, or media missing from the resolver. Sets `error`, with `error_kind` `rejected`. Fires `TargetSkipped`. |
+| `pending` | Send-time validation fails | `skipped` | Validation runs before the claim: capabilities (#4), account `disconnected`, or media missing from the resolver. Sets `error`, with `error_kind` `rejected`. When a segment is still `publishing` from an ambiguous attempt, the skip reports `ambiguous` and the error starts with "This may have posted." Fires `TargetSkipped`. |
 | `publishing` | All segments `published` | `published` | Sets `published_at` and clears `publishing_started_at`. Fires `TargetPublished`. |
 | `publishing` | Retryable failure | `pending` | Clears `publishing_started_at`. The job is released with a delay (see [Failure handling](#failure-handling)). |
 | `publishing` | Terminal failure | `failed` | Clears `publishing_started_at`. Sets `error` and `error_kind`. Fires `TargetFailed`. |
@@ -147,8 +147,10 @@ A segment is one network post. Its status records **what the package knows** abo
 Before sending a segment that is still in `publishing` from an earlier attempt (outcome unknown), the job checks:
 
 ```php
-$client->idempotency()->covers( $segment->first_attempted_at, now( 'UTC' ) )
+$client->idempotency()->covers( $segment->first_attempted_at, now( 'UTC' )->addSeconds( $sendTimeoutSeconds ) )
 ```
+
+Coverage is checked against the end of the send window, not the moment of the check: the request reaches the network after the segment's media uploads, and a `PublishToTarget` run can't outlive its timeout. The reaper applies the same margin.
 
 - **Covered:** send again. The network deduplicates (Mastodon's `Idempotency-Key`, the Bluesky rkey and `getRecord` check).
 - **Not covered:** the target becomes `failed` with `error_kind` `ambiguous` and the message "This may have posted. Check the account before retrying." Tumblr always lands here.
@@ -199,7 +201,7 @@ Roll-up is a compare-and-set from `publishing`, so two targets finishing at the 
    - covered and attempts remain: target → `pending`, and dispatch `PublishToTarget`
    - otherwise: target → `failed` (`ambiguous`)
 
-   A live worker renews its claim before each segment, moving `publishing_started_at` with a compare-and-set on the value it holds, so a long thread never looks stale. A worker whose target the reaper took back fails that check and stops before sending more. `PublishToTarget` times out a minute under `stale_minutes` (which is at least 2), so one segment's send can't outlive its claim either. A target the reaper returned to `pending` still completes when the abandoned send lands, and a claimed retry that finds every segment `published` completes the target. A target claim also requires `retry_at` to be due, so no duplicate job can jump a backoff or a rate-limit wait.
+   A live worker renews its claim before each segment, moving `publishing_started_at` with a compare-and-set on the value it holds, so a long thread never looks stale. A worker whose target the reaper took back fails that check and stops before sending more. `PublishToTarget` times out a minute under `stale_minutes` (which is at least 2), so one run can't outlive its claim either. The timeout bounds the whole run, so a run that has sent a segment and nears it requeues the target, without counting an attempt, for a fresh job to continue the thread. A target the reaper returned to `pending` still completes when the abandoned send lands, and a claimed retry that finds every segment `published` completes the target. A target claim also requires `retry_at` to be due, so no duplicate job can jump a backoff or a rate-limit wait.
 
    A target with no segment in `publishing` died between segments, so nothing is in doubt: it goes back to `pending` while attempts remain, and is otherwise `failed` (`rejected`). Both moves compare-and-set on `publishing_started_at` too, so a target that a new worker claimed in the meantime is left alone.
 
@@ -211,11 +213,11 @@ Roll-up is a compare-and-set from `publishing`, so two targets finishing at the 
 
 ## Retrying a target
 
-`retryTarget( $target )` is allowed when the target is `failed` or `skipped` and the post is `partial` or `failed`. In one transaction:
+`retryTarget( $target )` is allowed when the target is `failed` or `skipped` and the post is `partial` or `failed`, or already `publishing` because another of its targets is being retried. In one transaction:
 
 - target → `pending`, with `attempts` set to 0 and `error` and `error_kind` cleared
 - its segments in `failed` or `publishing` → `pending`. `published` segments are kept, so a thread resumes where it stopped.
-- post → `publishing`
+- post → `publishing` (a post already `publishing` stays there; the roll-up waits until no target is `pending` or `publishing`)
 - dispatch `PublishToTarget`
 
 Resetting a `publishing` segment to `pending` deliberately overrides the re-send rule. A user retrying an ambiguous failure has been told "this may have posted, check first," and the retry is their decision. Within a network's idempotency window, the network still deduplicates.

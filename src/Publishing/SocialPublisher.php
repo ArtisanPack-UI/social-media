@@ -33,6 +33,7 @@ use ArtisanPackUI\SocialMedia\Events\TargetSkipped;
 use ArtisanPackUI\SocialMedia\Exceptions\IllegalTransitionException;
 use ArtisanPackUI\SocialMedia\Jobs\PublishSocialPost;
 use ArtisanPackUI\SocialMedia\Jobs\PublishToTarget;
+use ArtisanPackUI\SocialMedia\Models\SocialAccount;
 use ArtisanPackUI\SocialMedia\Models\SocialPost;
 use ArtisanPackUI\SocialMedia\Models\SocialPostSegment;
 use ArtisanPackUI\SocialMedia\Models\SocialPostTarget;
@@ -241,7 +242,7 @@ class SocialPublisher
 	 *
 	 * @param  SocialPost  $post  The post.
 	 *
-	 * @throws IllegalTransitionException When the post isn't `held`.
+	 * @throws IllegalTransitionException When the post isn't `held`, or has no targets.
 	 *
 	 * @return SocialPost The post, now `scheduled`.
 	 */
@@ -249,6 +250,7 @@ class SocialPublisher
 	{
 		$this->transition( $post, 'release', function ( PostStatus $status ) use ( $post ): array {
 			$this->allow( $post, $status, 'release', [ PostStatus::Held ] );
+			$this->requireTargets( $post, $status, 'release' );
 
 			return [ 'status' => PostStatus::Scheduled, 'scheduled_at' => $this->now() ];
 		} );
@@ -286,6 +288,10 @@ class SocialPublisher
 	/**
 	 * Retries a `failed` or `skipped` target of a `partial` or `failed` post, and queues it.
 	 *
+	 * The post may also be `publishing` already, because another of its
+	 * targets is being retried: it stays `publishing`, and rolls up once no
+	 * target is `pending` or `publishing`.
+	 *
 	 * The target's attempts and error are reset. Its `failed` and `publishing`
 	 * segments go back to `pending` and its `published` segments are kept, so
 	 * a thread resumes where it stopped. Resetting a `publishing` segment
@@ -319,9 +325,9 @@ class SocialPublisher
 			} );
 
 			$this->transition( $post, 'retryTarget', function ( PostStatus $status ) use ( $post ): array {
-				$this->allow( $post, $status, 'retryTarget', [ PostStatus::Partial, PostStatus::Failed ] );
+				$this->allow( $post, $status, 'retryTarget', [ PostStatus::Partial, PostStatus::Failed, PostStatus::Publishing ] );
 
-				return [ 'status' => PostStatus::Publishing ];
+				return PostStatus::Publishing === $status ? [] : [ 'status' => PostStatus::Publishing ];
 			} );
 
 			$target->segments()
@@ -339,7 +345,7 @@ class SocialPublisher
 	/**
 	 * Copies a post, in any status, as a new draft.
 	 *
-	 * The copy keeps the source record, the author, the targets (including
+	 * The copy keeps the source record, the author, the language, the targets (including
 	 * ones on accounts that are no longer connected) and their content. It has
 	 * no date, every target is `pending` with no attempts, and every segment
 	 * gets a new idempotency key, so the networks treat it as a new post.
@@ -358,6 +364,7 @@ class SocialPublisher
 				'source_type'        => $post->source_type,
 				'source_id'          => $post->source_id,
 				'created_by_user_id' => $post->created_by_user_id,
+				'language'           => $post->language,
 			] );
 
 			$targets = $post->targets()->with( 'segments' )->orderBy( 'id' )->get();
@@ -386,7 +393,7 @@ class SocialPublisher
 	 *
 	 * @param  SocialPost  $post  The post.
 	 *
-	 * @return bool Whether `scheduled_at` plus the grace window is earlier than now.
+	 * @return bool Whether `scheduled_at` plus the grace window is earlier than now, to the second, as markMissedIfLate() compares it.
 	 */
 	public function isLate( SocialPost $post ): bool
 	{
@@ -394,7 +401,7 @@ class SocialPublisher
 			return false;
 		}
 
-		return $post->scheduled_at->addMinutes( $this->settings->graceMinutes() )->lessThan( $this->now() );
+		return $post->scheduled_at->addMinutes( $this->settings->graceMinutes() )->lessThan( $this->now()->startOfSecond() );
 	}
 
 	/**
@@ -545,24 +552,28 @@ class SocialPublisher
 	/**
 	 * Skips a `pending` target that failed send-time validation, and fires TargetSkipped.
 	 *
+	 * The error kind is `rejected`, unless the caller knows a segment's earlier
+	 * send may have landed and reports it as `ambiguous`.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @param  SocialPostTarget  $target  The target.
 	 * @param  string            $error   Why it was skipped, ready to display.
+	 * @param  TargetErrorKind   $kind    The error kind to record.
 	 *
 	 * @throws IllegalTransitionException When the target isn't `pending`.
 	 *
 	 * @return SocialPostTarget The target, now `skipped`.
 	 */
-	public function skipTarget( SocialPostTarget $target, string $error ): SocialPostTarget
+	public function skipTarget( SocialPostTarget $target, string $error, TargetErrorKind $kind = TargetErrorKind::Rejected ): SocialPostTarget
 	{
-		$this->transition( $target, 'skipTarget', function ( TargetStatus $status ) use ( $target, $error ): array {
+		$this->transition( $target, 'skipTarget', function ( TargetStatus $status ) use ( $target, $error, $kind ): array {
 			$this->allow( $target, $status, 'skipTarget', [ TargetStatus::Pending ] );
 
 			return [
 				'status'     => TargetStatus::Skipped,
 				'error'      => $error,
-				'error_kind' => TargetErrorKind::Rejected,
+				'error_kind' => $kind,
 				'retry_at'   => null,
 			];
 		} );
@@ -753,12 +764,22 @@ class SocialPublisher
 	 * includes a target the reaper returned to `pending` while this send was
 	 * still running.
 	 *
+	 * The network's URL is stored only when it's an absolute http(s) URL, so
+	 * a driver can never hand a `javascript:` link to a host's "View post"
+	 * button.
+	 *
+	 * Idempotent: a segment that is already `published`, as when a send the
+	 * reaper gave up on and its de-duplicated re-send both land, is returned
+	 * as stored, and nothing fires again. The target row is locked before the
+	 * segment's, the same order as failTarget() and failStuckTarget(), so the
+	 * two can't deadlock.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @param  SocialPostSegment  $segment    The segment.
 	 * @param  PublishedPost      $published  What the network returned.
 	 *
-	 * @throws IllegalTransitionException When the segment isn't `publishing`.
+	 * @throws IllegalTransitionException When the segment isn't `publishing` or `published`.
 	 *
 	 * @return SocialPostSegment The segment, now `published`.
 	 */
@@ -766,24 +787,42 @@ class SocialPublisher
 	{
 		$target    = $segment->target;
 		$completed = false;
+		$already   = false;
 
-		$this->atomically( [ $segment, $target ], function () use ( $segment, $published, $target, &$completed ): void {
-			$this->transition( $segment, 'segmentPublished', function ( SegmentStatus $status ) use ( $segment, $published ): array {
-				$this->allow( $segment, $status, 'segmentPublished', [ SegmentStatus::Publishing ] );
+		$this->atomically( [ $segment, $target ], function () use ( $segment, $published, $target, &$completed, &$already ): void {
+			$target->newQuery()->whereKey( $target->getKey() )->lockForUpdate()->toBase()->first( [ $target->getKeyName() ] );
 
-				return [
-					'status'           => SegmentStatus::Published,
-					'external_post_id' => $published->reference->id,
-					'external_url'     => $published->reference->url,
-					'external_meta'    => [] === $published->reference->meta ? null : $published->reference->meta,
-					'published_at'     => $published->publishedAt,
-				];
-			} );
+			try {
+				$this->transition( $segment, 'segmentPublished', function ( SegmentStatus $status ) use ( $segment, $published ): array {
+					$this->allow( $segment, $status, 'segmentPublished', [ SegmentStatus::Publishing ] );
+
+					return [
+						'status'           => SegmentStatus::Published,
+						'external_post_id' => $published->reference->id,
+						'external_url'     => SocialAccount::webUrl( $published->reference->url ),
+						'external_meta'    => [] === $published->reference->meta ? null : $published->reference->meta,
+						'published_at'     => $published->publishedAt,
+					];
+				} );
+			} catch ( IllegalTransitionException $exception ) {
+				if ( SegmentStatus::Published !== $segment->status ) {
+					throw $exception;
+				}
+
+				$this->reloadColumns( $segment, [ 'external_post_id', 'external_url', 'external_meta', 'published_at' ] );
+				$already = true;
+
+				return;
+			}
 
 			$unpublished = $target->segments()->where( 'status', '!=', SegmentStatus::Published->value )->exists();
 
 			$completed = ! $unpublished && $this->compareAndSet( $target, [ TargetStatus::Publishing, TargetStatus::Pending ], $this->publishedTargetChanges() );
 		} );
+
+		if ( $already ) {
+			return $segment;
+		}
 
 		$target->unsetRelation( 'segments' );
 		Event::dispatch( new SegmentPublished( $segment ) );
@@ -855,8 +894,9 @@ class SocialPublisher
 	 * Rolls a `publishing` post up to its outcome once no target is `pending` or `publishing`.
 	 *
 	 * Every target `published` gives `published`. No segment published on any
-	 * target gives `failed`. Anything else, such as a half-sent thread, gives
-	 * `partial`. Fires PostPublished, PostFailed or PostPartiallyPublished.
+	 * target gives `failed`, and so does a post with no targets left, so the
+	 * reaper can always settle it. Anything else, such as a half-sent thread,
+	 * gives `partial`. Fires PostPublished, PostFailed or PostPartiallyPublished.
 	 *
 	 * @since 1.0.0
 	 *
@@ -879,13 +919,14 @@ class SocialPublisher
 			->pluck( 'aggregate', 'status' )
 			->map( static fn ( mixed $count ): int => (int) $count );
 
-		if ( $counts->isEmpty() || $counts->has( TargetStatus::Pending->value ) || $counts->has( TargetStatus::Publishing->value ) ) {
+		if ( $counts->has( TargetStatus::Pending->value ) || $counts->has( TargetStatus::Publishing->value ) ) {
 			return null;
 		}
 
 		$segments = $post->segments();
 
 		$outcome = match ( true ) {
+			$counts->isEmpty()                                                                                  => PostStatus::Failed,
 			[ TargetStatus::Published->value ] === $counts->keys()->all()                                       => PostStatus::Published,
 			$segments->where( $segments->qualifyColumn( 'status' ), SegmentStatus::Published->value )->exists() => PostStatus::Partial,
 			default                                                                                             => PostStatus::Failed,
@@ -1054,7 +1095,9 @@ class SocialPublisher
 	 *
 	 * The plan callback receives the current status and returns the attribute
 	 * changes, or throws IllegalTransitionException when the action isn't
-	 * allowed from that status.
+	 * allowed from that status. A refusal from the model's in-memory status
+	 * is checked against the row first: when the stored status differs, the
+	 * plan runs again with it, so a stale copy never refuses a legal action.
 	 *
 	 * @since 1.0.0
 	 *
@@ -1070,8 +1113,19 @@ class SocialPublisher
 	{
 		for ( $try = 1; ; $try++ ) {
 			/** @var BackedEnum $status */
-			$status  = $model->getAttribute( 'status' );
-			$changes = $plan( $status );
+			$status = $model->getAttribute( 'status' );
+
+			try {
+				$changes = $plan( $status );
+			} catch ( IllegalTransitionException $exception ) {
+				$this->reloadColumns( $model, [ 'status' ] );
+
+				if ( $model->getAttribute( 'status' ) === $status || $try >= static::MAX_COMPARE_AND_SET_TRIES ) {
+					throw $exception;
+				}
+
+				continue;
+			}
 
 			if ( $this->compareAndSet( $model, [ $status ], $changes ) ) {
 				return $status;

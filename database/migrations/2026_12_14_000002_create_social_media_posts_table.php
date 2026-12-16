@@ -33,6 +33,7 @@ return new class extends Migration {
 			$table->string( 'status', 32 );
 			$table->dateTime( 'scheduled_at' )->nullable();
 			$table->string( 'created_by_user_id', 64 )->nullable();
+			$table->string( 'language', 35 )->nullable();
 			$table->dateTime( 'created_at' )->nullable();
 			$table->dateTime( 'updated_at' )->nullable();
 

@@ -186,3 +186,22 @@ it( 'fans the targets out on the configured queue', function (): void {
 
 	Bus::assertDispatched( PublishToTarget::class, static fn ( PublishToTarget $job ): bool => 'redis' === $job->connection && 'social' === $job->queue );
 } );
+
+it( 'claims a post published now with a grace window of 0 when its job runs a second later', function (): void {
+	config( [ 'social-media.publishing.grace_minutes' => 0 ] );
+	$post = duePost();
+
+	SocialMedia::publisher()->publishNow( $post );
+	CarbonImmutable::setTestNow( CarbonImmutable::now( 'UTC' )->addSecond() );
+
+	expect( runPost( $post )->status )->toBe( PostStatus::Publishing );
+	Bus::assertDispatched( PublishToTarget::class );
+} );
+
+it( 'agrees with markMissedIfLate() within the second a post becomes late', function (): void {
+	$post = duePost( 1, CarbonImmutable::parse( '2026-12-14 10:59:59', 'UTC' ) );
+	CarbonImmutable::setTestNow( CarbonImmutable::parse( '2026-12-14 11:59:59.500', 'UTC' ) );
+
+	expect( SocialMedia::publisher()->isLate( $post ) )->toBeFalse();
+	expect( runPost( $post )->status )->toBe( PostStatus::Publishing );
+} );

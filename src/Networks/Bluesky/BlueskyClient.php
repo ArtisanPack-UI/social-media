@@ -684,6 +684,10 @@ class BlueskyClient implements NetworkClient, SupportsThreads
 			'createdAt' => CarbonImmutable::now( 'UTC' )->format( 'Y-m-d\TH:i:s.v\Z' ),
 		];
 
+		if ( null !== $request->language ) {
+			$record['langs'] = [ $request->language ];
+		}
+
 		$facets = $this->resolveMentions( $auth, $rich['facets'] );
 
 		if ( [] !== $facets ) {

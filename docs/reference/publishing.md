@@ -12,7 +12,7 @@ The classes that move posts through their statuses, report on the scheduler and 
 
 `ArtisanPackUI\SocialMedia\Publishing\SocialPublisher`
 
-The only writer of post, target and segment statuses. Every transition is a compare-and-set on the row, an illegal one throws `IllegalTransitionException`, and the matching event fires after the transaction commits. It's a container singleton; get it with `SocialMedia::publisher()`.
+The only writer of post, target and segment statuses. Every transition is a compare-and-set on the row, an illegal one throws `IllegalTransitionException` (checked against the stored status, so a stale in-memory model never refuses an action the row allows), and the matching event fires after the transaction commits. It's a container singleton; get it with `SocialMedia::publisher()`.
 
 The first group of methods is for hosts. The second is used by the package's jobs and reaper, and by [network authors' tests](../advanced/testing-your-app.md); hosts shouldn't need them.
 
@@ -27,12 +27,12 @@ The first group of methods is for hosts. The second is used by the package's job
 | `schedule( SocialPost $post, DateTimeInterface $at )` | `SocialPost` | Schedules a `draft`, `scheduled` or `missed` post for a time in the future. Fires `PostScheduled`. |
 | `reschedule( SocialPost $post, DateTimeInterface $at )` | `SocialPost` | On a `draft`, moves its planned date (any time, and it doesn't become due). On a `scheduled` or `missed` post, schedules it for `$at`, which must be in the future, and fires `PostScheduled`. |
 | `hold( SocialPost $post )` | `SocialPost` | Moves a `draft` to `held`: it waits for `release()`, has no due time and never becomes `missed`. Fires `PostHeld`. |
-| `release( SocialPost $post )` | `SocialPost` | Makes a `held` post due now and queues it, even while the publishing gate is closed. Fires `PostReleased`. |
+| `release( SocialPost $post )` | `SocialPost` | Makes a `held` post with at least one target due now and queues it, even while the publishing gate is closed. Fires `PostReleased`. |
 | `cancel( SocialPost $post )` | `SocialPost` | Cancels a `draft`, `scheduled`, `held` or `missed` post. Its targets stay `pending`. Fires `PostCanceled`. |
-| `retryTarget( SocialPostTarget $target )` | `SocialPostTarget` | Requeues a `failed` or `skipped` target of a `partial` or `failed` post. See [Retrying a failed target](../reliability/retries-and-failures.md#retrying-a-failed-target). |
+| `retryTarget( SocialPostTarget $target )` | `SocialPostTarget` | Requeues a `failed` or `skipped` target of a `partial` or `failed` post, or of a `publishing` post while another of its targets is being retried. See [Retrying a failed target](../reliability/retries-and-failures.md#retrying-a-failed-target). |
 | `duplicate( SocialPost $post )` | `SocialPost` | Copies a post in any status as a new `draft`, with its targets and segments loaded. Fires `PostCreated`. |
 
-`publishNow()`, `schedule()` and `hold()` throw `IllegalTransitionException` when the post has no targets. `schedule()` and `reschedule()` throw `InvalidArgumentException` when a due time isn't in the future. Times are converted to UTC.
+`publishNow()`, `schedule()`, `hold()` and `release()` throw `IllegalTransitionException` when the post has no targets. `schedule()` and `reschedule()` throw `InvalidArgumentException` when a due time isn't in the future. Times are converted to UTC.
 
 #### `publishNow()`
 
@@ -78,11 +78,11 @@ SocialMedia::publisher()->schedule( $post, CarbonImmutable::parse( '2027-01-15 0
 
 #### `retryTarget()`
 
-Puts a failed or skipped target back in the queue. In one transaction, the target becomes `pending` with its attempts and error cleared, its `failed` and `publishing` segments become `pending` (`published` ones are kept), the post becomes `publishing`, and `PublishToTarget` is queued.
+Puts a failed or skipped target back in the queue. In one transaction, the target becomes `pending` with its attempts and error cleared, its `failed` and `publishing` segments become `pending` (`published` ones are kept), the post becomes `publishing`, and `PublishToTarget` is queued. A post that is already `publishing`, because another of its targets is being retried, stays `publishing`, so a "Retry all" loop works.
 
 | Parameter | Type | Description |
 |---|---|---|
-| `$target` | `SocialPostTarget` | A `failed` or `skipped` target whose post is `partial` or `failed`. |
+| `$target` | `SocialPostTarget` | A `failed` or `skipped` target whose post is `partial`, `failed` or `publishing`. |
 
 **Returns:** `SocialPostTarget`, now `pending`.
 
@@ -98,7 +98,7 @@ SocialMedia::publisher()->retryTarget( $target );
 
 #### `duplicate()`
 
-Copies a post as a new `draft`. The copy keeps the source record (`source_type`, `source_id`), the author and every target, including targets on accounts that are no longer connected. Its targets are `pending` with no attempts, its `scheduled_at` is `null`, and each segment gets a new idempotency key.
+Copies a post as a new `draft`. The copy keeps the source record (`source_type`, `source_id`), the author, the `language` and every target, including targets on accounts that are no longer connected. Its targets are `pending` with no attempts, its `scheduled_at` is `null`, and each segment gets a new idempotency key.
 
 | Parameter | Type | Description |
 |---|---|---|
@@ -114,12 +114,12 @@ These carry out the transitions the jobs and reaper need. Claims and other compa
 
 | Method | Returns | Description |
 |---|---|---|
-| `isLate( SocialPost $post )` | `bool` | Whether `scheduled_at` plus `grace_minutes` is earlier than now. |
+| `isLate( SocialPost $post )` | `bool` | Whether `scheduled_at` plus `grace_minutes` is earlier than now, compared to the second as `markMissedIfLate()` does. |
 | `markMissedIfLate( SocialPost $post )` | `bool` | Moves a late `scheduled` post to `missed` and fires `PostMissed`. `false` when it isn't late or isn't `scheduled`. |
 | `claim( SocialPost $post )` | `bool` | `scheduled` → `publishing`. The caller checks lateness and the gate first. |
 | `claimTarget( SocialPostTarget $target, bool $countAttempt = true )` | `bool` | `pending` → `publishing`: stamps `publishing_started_at`, clears `retry_at`, and counts an attempt unless `$countAttempt` is false. `false` when the post isn't `publishing` or `retry_at` is still ahead. |
 | `renewClaim( SocialPostTarget $target )` | `bool` | Moves `publishing_started_at` to now before the next segment. `false` when the reaper took the target back. |
-| `skipTarget( SocialPostTarget $target, string $error )` | `SocialPostTarget` | `pending` → `skipped` with `error_kind` `rejected`, fires `TargetSkipped`, and rolls up the post. |
+| `skipTarget( SocialPostTarget $target, string $error, TargetErrorKind $kind = TargetErrorKind::Rejected )` | `SocialPostTarget` | `pending` → `skipped` with `error_kind` `$kind`, fires `TargetSkipped`, and rolls up the post. The sender passes `Ambiguous`, with the "may have posted" warning ahead of the reason, when a segment is still `publishing` from an earlier ambiguous send. |
 | `requeueTarget( SocialPostTarget $target, ?DateTimeInterface $retryAt = null )` | `SocialPostTarget` | `publishing` → `pending` after a retryable failure, storing when the retry is due in `retry_at`. Fires no event. |
 | `reapTarget( SocialPostTarget $target, DateTimeInterface $startedBefore )` | `bool` | `publishing` → `pending` for a target claimed before the cutoff. Fires no event. |
 | `failTarget( SocialPostTarget $target, TargetErrorKind $kind, string $error, ?SocialPostSegment $segment = null )` | `SocialPostTarget` | `publishing` → `failed`, failing the segment being sent (if given), firing `TargetFailed` and rolling up the post. Throws `InvalidArgumentException` when the segment belongs to another target. |
@@ -128,7 +128,7 @@ These carry out the transitions the jobs and reaper need. Claims and other compa
 | `segmentPublished( SocialPostSegment $segment, PublishedPost $published )` | `SocialPostSegment` | `publishing` → `published`, storing the network's id, URL and meta, and firing `SegmentPublished`. Completes the target after its last segment. |
 | `segmentRejected( SocialPostSegment $segment )` | `SocialPostSegment` | `publishing` → `pending` after the network definitely refused it. |
 | `completeTarget( SocialPostTarget $target )` | `bool` | Completes a target whose segments are all `published`, fires `TargetPublished` and rolls up the post. |
-| `rollUp( SocialPost $post )` | `PostStatus\|null` | Once no target is `pending` or `publishing`, moves a `publishing` post to `published`, `partial` or `failed` and fires the matching event. `null` when it isn't ready or another worker rolled it up. |
+| `rollUp( SocialPost $post )` | `PostStatus\|null` | Once no target is `pending` or `publishing`, moves a `publishing` post to `published`, `partial` or `failed` and fires the matching event. A `publishing` post with no targets left becomes `failed`. `null` when it isn't ready or another worker rolled it up. |
 | `touchStuckPost( SocialPost $post, DateTimeInterface $updatedBefore )` | `bool` | Moves a stuck `publishing` post's `updated_at` to now, so concurrent reaper runs act on it once. |
 
 ## PublishingSettings
@@ -142,9 +142,9 @@ Reads the `social-media.publishing` config, falling back to the default for a mi
 | Member | Returns | Description |
 |---|---|---|
 | `MIN_STALE_MINUTES` | `int` | `2`, the lowest `staleMinutes()` returns. |
-| `graceMinutes()` | `int` | How late a due post may still be sent. Default 60. |
+| `graceMinutes()` | `int` | How late a due post may still be sent. Default 60, at least 1. |
 | `staleMinutes()` | `int` | How long a send may stay in flight before the reaper treats it as abandoned. Default 15, at least 2. |
-| `sendTimeoutSeconds()` | `int` | The most seconds one `PublishToTarget` run may take: a minute less than `staleMinutes()`, and at least 60. It's the job's `$timeout`. |
+| `sendTimeoutSeconds()` | `int` | The most seconds one `PublishToTarget` run may take: a minute less than `staleMinutes()`, and at least 60. It's the job's `$timeout`, and bounds the whole run, not one segment. A run near it hands the rest of a thread to a fresh job without counting an attempt. |
 | `maxAttempts()` | `int` | Send attempts per target, per round of retries. Default 3, at least 1. |
 | `backoffSeconds()` | `list<int>` | The delays before attempts 2, 3 and so on. Default `[ 60, 300 ]`. A single number is accepted; negative and non-numeric values are dropped. |
 | `maxRateLimitWaitMinutes()` | `int` | The longest a target waits out a rate limit. Default 360. |

@@ -58,6 +58,7 @@ There are no soft deletes. `disconnected` is the soft state. Targets keep pointi
 | `status` | string(32) | `PostStatus`: `draft`, `scheduled`, `held`, `publishing`, `published`, `partial`, `failed`, `missed` or `canceled` |
 | `scheduled_at` | dateTime nullable | UTC. Publish-now stamps the current time, so every post that isn't a draft has a calendar position. |
 | `created_by_user_id` | string(64) nullable | Opaque host user id, with no foreign key |
+| `language` | string(35) nullable | The post's BCP-47 language tag, sent as Bluesky `langs` and Mastodon `language` |
 | `created_at`, `updated_at` | dateTime | |
 
 Indexes:

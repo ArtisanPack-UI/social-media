@@ -101,6 +101,18 @@ final readonly class FakePost
 	}
 
 	/**
+	 * Gets the language the post was sent with.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @return string|null The BCP-47 tag, or null when none was sent.
+	 */
+	public function language(): ?string
+	{
+		return $this->request->language;
+	}
+
+	/**
 	 * Gets the idempotency key the post was sent with.
 	 *
 	 * @since 1.0.0

@@ -72,6 +72,7 @@ $account = SocialAccount::connect( $connectedAccount );
 | `status` | `PostStatus` | Defaults to `draft`. |
 | `scheduled_at` | `CarbonImmutable\|null` | The due time, or a draft's planned date. Indexed. |
 | `created_by_user_id` | `string\|null` | The author. Fillable. |
+| `language` | `string\|null` | The post's language, a BCP-47 tag such as `en` or `pt-BR`, sent with every segment to networks that take one (Bluesky `langs`, Mastodon `language`; Tumblr ignores it). Fillable. Trimmed on set, and an empty value is stored as null; the format isn't checked, and a tag over 35 characters throws `InvalidArgumentException`. Like other content, it can only change while the post `isEditable()`. |
 | `created_at`, `updated_at` | `CarbonImmutable\|null` | |
 
 | Method | Returns | Description |
@@ -85,7 +86,9 @@ $account = SocialAccount::connect( $connectedAccount );
 |---|---|---|
 | `EDITABLE_STATUSES` | `[ PostStatus::Draft, PostStatus::Scheduled, PostStatus::Held, PostStatus::Missed ]` | The statuses in which content can change. |
 
-Content follows the editing rule in [Publishing posts](../usage/publishing-posts.md#change-a-targets-content). Outside the editable statuses, adding or removing a target, changing a target's `link` or `link_preview`, and changing or deleting a segment throw `IllegalTransitionException`. The one exception is a `failed` or `skipped` target of a `partial` or `failed` post, whose unpublished segments can change before a retry. Changing a target's `social_post_id` or `social_account_id` is refused the same way. Status and delivery columns aren't covered: they belong to the publisher. Rows created directly with `create()` aren't checked, so add targets with `addTarget()` and segments with `setSegments()`; the model factories rely on that to build posts in any status for tests.
+Content follows the editing rule in [Publishing posts](../usage/publishing-posts.md#change-a-targets-content). Outside the editable statuses, adding or removing a target, changing a target's `link` or `link_preview`, and changing or deleting a segment throw `IllegalTransitionException`. The one exception is a `failed` or `skipped` target of a `partial` or `failed` post, whose unpublished segments can change before a retry. Changing a target's `social_post_id` or `social_account_id`, or the post's `language`, is refused the same way. Deleting the last target of a post that isn't a `draft` also throws, because a `scheduled`, `held` or `missed` post needs something to send. Status and delivery columns aren't covered: they belong to the publisher. Rows created directly with `create()` aren't checked, so add targets with `addTarget()` and segments with `setSegments()`; the model factories rely on that to build posts in any status for tests.
+
+A post can't be deleted while it's `publishing`: `delete()` throws `IllegalTransitionException`, because a send is in flight and its targets and segments must stay to record what the network returns. Deleting a post in any other status deletes its targets and segments with it. For a `published` or `partial` post, that loses the external ids, so your app can no longer find or take down what was posted.
 
 ### `addTarget()`
 
@@ -163,7 +166,7 @@ Each segment gets a UUIDv7 `idempotency_key` when it's created. Changing the key
 | `status` | `SegmentStatus` | Defaults to `pending`. |
 | `first_attempted_at` | `CarbonImmutable\|null` | When the segment was first sent. Never changes after that. |
 | `external_post_id` | `string\|null` | The post's id on the network. |
-| `external_url` | `string\|null` | The post's public URL. |
+| `external_url` | `string\|null` | The post's public URL. Only an absolute http(s) URL is stored; anything else the network returns, such as a `javascript:` URL from a hostile server, is stored as null. |
 | `external_meta` | `array\|null` | Network extras, such as a Bluesky post's `cid`. |
 | `published_at` | `CarbonImmutable\|null` | |
 | `created_at`, `updated_at` | `CarbonImmutable\|null` | |
@@ -294,7 +297,7 @@ Every model has a factory in `ArtisanPackUI\SocialMedia\Database\Factories`, for
 | Factory | States |
 |---|---|
 | `SocialAccountFactory` | `connected()`, `reconnectRequired( string $message = … )`, `disconnected()` |
-| `SocialPostFactory` | `draft()`, `scheduled( ?DateTimeInterface $at = null )`, `held( string $sourceType = 'post', string $sourceId = '1' )`, `publishing()`, `published()`, `partial()`, `failed()`, `missed()`, `canceled()` |
+| `SocialPostFactory` | `inLanguage( string $language )`, `draft()`, `scheduled( ?DateTimeInterface $at = null )`, `held( string $sourceType = 'post', string $sourceId = '1' )`, `publishing()`, `published()`, `partial()`, `failed()`, `missed()`, `canceled()` |
 | `SocialPostTargetFactory` | `thread( int $segments = 3 )`, `pending()`, `publishing()`, `published()`, `failed( TargetErrorKind $kind = TargetErrorKind::Rejected, string $message = … )`, `skipped( string $message = … )`. A new target's segment 0 gets a sentence of text. |
 | `SocialPostSegmentFactory` | `pending()`, `publishing()`, `published()`, `failed()` |
 | `SocialAccountMetricFactory` | None. |

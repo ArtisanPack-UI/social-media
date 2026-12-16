@@ -119,6 +119,7 @@ new NetworkCapabilities(
 - **Text counting.** `TextLimits::$counter` names the counting rule. The package ships `mastodon`, `bluesky` and `tumblr` rules, and you can pass the class name of your own [`TextCounter`](../reference/network-contracts.md#textcounter) when the network counts differently, such as weighting links or rewriting the text before it's sent. Any other key sends the text unchanged and measures it in `$unit`. Pick the unit the network counts in, and use a shipped key only when the network counts exactly as that one does.
 - **Features.** List `Feature::THREADS` exactly when your client implements `SupportsThreads`. Validation trusts the capabilities and sending trusts the client, so the two must agree.
 - **Links.** When a target has a link, the first segment's `PublishRequest::$link` carries a `LinkCard` built from the target's `link_preview`. `LinkBehavior` tells validation and your app's editor what the client does with it: `Unfurled` ignores it and lets the network build its preview from the URL in the text, `Card` attaches it as a preview, and `Block` posts it as a native link block.
+- **Language.** Every segment's `PublishRequest::$language` carries the post's BCP-47 language tag, or null. Send it when the network takes a post language, as Bluesky does with `langs` and Mastodon with `language`, and ignore it when it doesn't.
 - **Per-account limits.** `capabilities()` receives the account, so a network whose limits vary by instance can read them from the account's `metadata`, as Mastodon does.
 
 ## The driver
@@ -298,7 +299,7 @@ class AcmeClient implements NetworkClient, SupportsThreads
 
 What the contract expects of each method:
 
-- **`publish()` and `publishReply()`** send `PublishRequest::$body`, attach `$media` (images already prepared within your limits, with alt text) and handle `$link` as your `LinkBehavior` says. Send `$idempotencyKey` as the network's idempotency key when it has one. For a reply, `ReplyContext` gives the thread's first post and the post being replied to. Return the post's id and URL; anything else you'll need later (such as Bluesky's `cid`) goes in `PostReference::$meta`, which is stored and handed back with replies and metric reads.
+- **`publish()` and `publishReply()`** send `PublishRequest::$body`, attach `$media` (images already prepared within your limits, with alt text) and handle `$link` as your `LinkBehavior` says. Send `$idempotencyKey` as the network's idempotency key when it has one, and `$language` as the post's language when the network takes one. For a reply, `ReplyContext` gives the thread's first post and the post being replied to. Return the post's id and URL; anything else you'll need later (such as Bluesky's `cid`) goes in `PostReference::$meta`, which is stored and handed back with replies and metric reads.
 - **`delete()`** treats a post that's already gone as success.
 - **`fetchPostMetrics()`** leaves out posts that are deleted or no longer visible, and uses `null` for counts the network doesn't report, never zero.
 - **`verifyAuth()`** is read-only. If it returns a different `externalId` than the account's, the account is moved to `reconnect_required`, because the credentials now belong to someone else.

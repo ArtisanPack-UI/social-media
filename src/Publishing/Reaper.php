@@ -190,7 +190,9 @@ class Reaper
 	/**
 	 * Checks whether the network's idempotency guarantee still covers re-sending a segment that was in flight.
 	 *
-	 * A network that can't be resolved covers nothing.
+	 * A network that can't be resolved covers nothing. Coverage is checked at
+	 * the end of a send window from now, as TargetSender does, so a requeued
+	 * target can't be re-sent after its key expired.
 	 *
 	 * @since 1.0.0
 	 *
@@ -215,7 +217,10 @@ class Reaper
 			return false;
 		}
 
-		return $client->idempotency()->covers( $segment->first_attempted_at, $this->now() );
+		return $client->idempotency()->covers(
+			$segment->first_attempted_at,
+			$this->now()->addSeconds( $this->publisher->settings()->sendTimeoutSeconds() ),
+		);
 	}
 
 	/**

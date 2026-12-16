@@ -146,3 +146,63 @@ it( 'lets factories build content for posts in any status', function (): void {
 	expect( $target->segments()->count() )->toBe( 3 )
 		->and( $target->segments()->where( 'body', '' )->exists() )->toBeFalse();
 } );
+
+it( 'refuses to delete a post while it is publishing, and keeps its targets', function (): void {
+	$post  = postWithTarget( PostStatus::Publishing );
+	$stale = SocialPost::query()->findOrFail( $post->id );
+	$stale->setRawAttributes( [ 'status' => PostStatus::Draft->value ] + $stale->getAttributes() );
+
+	expect( fn () => $stale->delete() )->toThrow( IllegalTransitionException::class, 'a send is in flight' );
+	expect( SocialPost::query()->whereKey( $post->id )->exists() )->toBeTrue()
+		->and( $post->targets()->count() )->toBe( 1 );
+} );
+
+it( 'still deletes a post that isn\'t publishing', function ( PostStatus $status ): void {
+	$post = postWithTarget( $status );
+
+	$post->delete();
+
+	expect( SocialPost::query()->whereKey( $post->id )->exists() )->toBeFalse()
+		->and( SocialPostTarget::query()->where( 'social_post_id', $post->id )->exists() )->toBeFalse();
+} )->with( [ PostStatus::Draft, PostStatus::Canceled, PostStatus::Published ] );
+
+it( 'stores a post\'s language trimmed, and an empty one as null', function ( ?string $given, ?string $stored ): void {
+	$post = SocialPost::query()->create( [ 'language' => $given ] );
+
+	expect( $post->fresh()->language )->toBe( $stored );
+} )->with( [
+	'tag'        => [ 'en', 'en' ],
+	'region'     => [ ' pt-BR ', 'pt-BR' ],
+	'blank'      => [ '   ', null ],
+	'empty'      => [ '', null ],
+	'none'       => [ null, null ],
+] );
+
+it( 'refuses a language longer than a BCP-47 tag can be', function (): void {
+	SocialPost::factory()->create()->fill( [ 'language' => str_repeat( 'a', 36 ) ] );
+} )->throws( InvalidArgumentException::class );
+
+it( 'changes a post\'s language only while its content can change', function ( PostStatus $status, bool $allowed ): void {
+	$post = postWithTarget( $status );
+
+	if ( $allowed ) {
+		$post->update( [ 'language' => 'fr' ] );
+
+		expect( $post->fresh()->language )->toBe( 'fr' );
+
+		return;
+	}
+
+	expect( fn () => $post->update( [ 'language' => 'fr' ] ) )->toThrow( IllegalTransitionException::class );
+	expect( $post->fresh()->language )->toBeNull();
+} )->with( [
+	'draft'      => [ PostStatus::Draft, true ],
+	'scheduled'  => [ PostStatus::Scheduled, true ],
+	'held'       => [ PostStatus::Held, true ],
+	'missed'     => [ PostStatus::Missed, true ],
+	'publishing' => [ PostStatus::Publishing, false ],
+	'published'  => [ PostStatus::Published, false ],
+	'partial'    => [ PostStatus::Partial, false ],
+	'failed'     => [ PostStatus::Failed, false ],
+	'canceled'   => [ PostStatus::Canceled, false ],
+] );

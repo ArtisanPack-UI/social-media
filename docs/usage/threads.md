@@ -6,7 +6,7 @@ meta_description: Publish a thread of several posts to Mastodon or Bluesky, show
 
 # Threads
 
-A thread is a target with more than one segment. The first segment is posted, and each one after it is posted as a reply to the one before. Mastodon and Bluesky support threads. Tumblr doesn't.
+A thread is a target with more than one segment. The first segment is posted, and each one after it is posted as a reply to the one before. Every segment is sent with the post's `language`. Mastodon and Bluesky support threads. Tumblr doesn't.
 
 ## Create a thread
 

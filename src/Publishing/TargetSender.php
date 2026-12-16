@@ -82,6 +82,24 @@ use Illuminate\Support\Facades\Bus;
 class TargetSender
 {
 	/**
+	 * How many seconds before the job's timeout a run hands the rest of a thread to a fresh job.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var int
+	 */
+	protected const HANDOFF_MARGIN_SECONDS = 120;
+
+	/**
+	 * The longest delay an SQS queue accepts, in seconds.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @var int
+	 */
+	protected const SQS_MAX_DELAY_SECONDS = 900;
+
+	/**
 	 * Creates the sender.
 	 *
 	 * @since 1.0.0
@@ -106,9 +124,12 @@ class TargetSender
 	/**
 	 * Validates, claims and sends a `pending` target.
 	 *
-	 * Does nothing when the target isn't `pending`, its post isn't
-	 * `publishing`, or its `retry_at` is still ahead, as happens when a
-	 * duplicate job arrives late or early.
+	 * Does nothing when the target isn't `pending` or its post isn't
+	 * `publishing`, as happens when a duplicate job arrives late. A job that
+	 * arrives before the target's `retry_at`, because a worker's clock runs
+	 * ahead or the queue capped the delay, queues a fresh job for when the
+	 * retry is due instead of being consumed. It isn't released, because a
+	 * released job counts towards the worker's `--tries`.
 	 *
 	 * @since 1.0.0
 	 *
@@ -119,6 +140,8 @@ class TargetSender
 	 */
 	public function send( SocialPostTarget $target, bool $countAttempt = true ): void
 	{
+		$startedAt = CarbonImmutable::now( 'UTC' );
+
 		$target->refresh();
 
 		if ( TargetStatus::Pending !== $target->status || PostStatus::Publishing !== $target->post->status ) {
@@ -126,6 +149,10 @@ class TargetSender
 		}
 
 		if ( null !== $target->retry_at && $target->retry_at->greaterThan( CarbonImmutable::now( 'UTC' ) ) ) {
+			if ( $this->canDefer() ) {
+				Bus::dispatch( ( new PublishToTarget( $target, $countAttempt ) )->delay( $this->queueDelay( $target->retry_at ) )->afterCommit() );
+			}
+
 			return;
 		}
 
@@ -162,7 +189,7 @@ class TargetSender
 				return;
 			}
 
-			$this->sendSegments( $target, $account, $driver, $client, $target->segments()->get(), $media );
+			$this->sendSegments( $target, $account, $driver, $client, $target->segments()->get(), $media, $startedAt );
 		} finally {
 			$media->cleanup();
 		}
@@ -188,6 +215,13 @@ class TargetSender
 	 * the reaper dispatched. A retry that finds every segment already
 	 * published completes the target.
 	 *
+	 * The job's timeout bounds the whole run, not one segment. Once this run
+	 * has sent a segment and is within two minutes of the timeout, it hands
+	 * the rest of the thread to a fresh PublishToTarget that doesn't count an
+	 * attempt, so a long thread never runs into the timeout and is never
+	 * failed for it. Nothing is in doubt at that point: every segment is
+	 * `published` or `pending`.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @param  SocialPostTarget                          $target    The claimed target.
@@ -196,14 +230,16 @@ class TargetSender
 	 * @param  NetworkClient                             $client    A client bound to the account.
 	 * @param  Collection<int, SocialPostSegment>        $segments  The segments, in position order.
 	 * @param  PreparedTargetMedia                       $media     The unpublished segments' images and the link-card thumbnail.
+	 * @param  CarbonImmutable                           $startedAt When this run started.
 	 *
 	 * @return void
 	 */
-	protected function sendSegments( SocialPostTarget $target, SocialAccount $account, NetworkDriver $driver, NetworkClient $client, Collection $segments, PreparedTargetMedia $media ): void
+	protected function sendSegments( SocialPostTarget $target, SocialAccount $account, NetworkDriver $driver, NetworkClient $client, Collection $segments, PreparedTargetMedia $media, CarbonImmutable $startedAt ): void
 	{
 		/** @var array<int, PostReference> $references */
 		$references = [];
 		$refreshed  = false;
+		$sent       = false;
 		$count      = $segments->count();
 
 		for ( $index = 0; $index < $count; $index++ ) {
@@ -216,6 +252,12 @@ class TargetSender
 			}
 
 			if ( ! $this->publisher->renewClaim( $target ) ) {
+				return;
+			}
+
+			if ( $sent && $this->outOfTime( $startedAt ) ) {
+				$this->requeue( $target, 0, false );
+
 				return;
 			}
 
@@ -309,6 +351,7 @@ class TargetSender
 
 			$this->publisher->segmentPublished( $segment, $published );
 			$references[ $index ] = $published->reference;
+			$sent                 = true;
 		}
 
 		$this->publisher->completeTarget( $target );
@@ -423,6 +466,7 @@ class TargetSender
 			media: $media->for( $segment->getKey() ),
 			link: 0 === $index ? $this->linkCard( $target, $media->thumbnail() ) : null,
 			position: $index,
+			language: $target->post->language,
 		);
 	}
 
@@ -616,6 +660,10 @@ class TargetSender
 	/**
 	 * Checks whether re-sending a segment whose earlier send may have landed is deduplicated by the network.
 	 *
+	 * Coverage is checked at the end of the send window, `now` plus the
+	 * PublishToTarget timeout, because the request reaches the network after
+	 * any media uploads, and the job can't outlive its timeout.
+	 *
 	 * @since 1.0.0
 	 *
 	 * @param  NetworkClient      $client   The client.
@@ -629,7 +677,29 @@ class TargetSender
 			return false;
 		}
 
-		return $client->idempotency()->covers( $segment->first_attempted_at, CarbonImmutable::now( 'UTC' ) );
+		return $client->idempotency()->covers(
+			$segment->first_attempted_at,
+			CarbonImmutable::now( 'UTC' )->addSeconds( $this->publisher->settings()->sendTimeoutSeconds() ),
+		);
+	}
+
+	/**
+	 * Checks whether this run is close enough to the job's timeout to hand the rest of the thread to a fresh job.
+	 *
+	 * Never on a queue that can't defer, where the job has no timeout and a
+	 * hand-off would only nest another run.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  CarbonImmutable  $startedAt  When this run started.
+	 *
+	 * @return bool Whether to hand off.
+	 */
+	protected function outOfTime( CarbonImmutable $startedAt ): bool
+	{
+		$budget = $this->publisher->settings()->sendTimeoutSeconds() - static::HANDOFF_MARGIN_SECONDS;
+
+		return $this->canDefer() && $startedAt->diffInSeconds( CarbonImmutable::now( 'UTC' ), true ) > $budget;
 	}
 
 	/**
@@ -749,11 +819,45 @@ class TargetSender
 
 		$this->publisher->requeueTarget( $target, $retryAt );
 
-		Bus::dispatch( ( new PublishToTarget( $target, $countAttempt ) )->delay( $delay )->afterCommit() );
+		Bus::dispatch( ( new PublishToTarget( $target, $countAttempt ) )->delay( $this->queueDelay( $delay ) )->afterCommit() );
+	}
+
+	/**
+	 * Gets the delay to queue a retry with: when it's due, capped at 15 minutes on SQS.
+	 *
+	 * SQS refuses a delay over 900 seconds. A job that arrives before the
+	 * retry is due queues itself again (see send()), so a longer wait is
+	 * covered in steps.
+	 *
+	 * @since 1.0.0
+	 *
+	 * @param  DateTimeInterface|int  $delay  When the retry is due, or the seconds to wait.
+	 *
+	 * @return DateTimeInterface|int The delay for the queue.
+	 */
+	protected function queueDelay( DateTimeInterface|int $delay ): DateTimeInterface|int
+	{
+		$connection = config( 'social-media.queue.connection' ) ?? config( 'queue.default' );
+
+		if ( 'sqs' !== config( 'queue.connections.' . $connection . '.driver' ) ) {
+			return $delay;
+		}
+
+		if ( is_int( $delay ) ) {
+			return min( $delay, static::SQS_MAX_DELAY_SECONDS );
+		}
+
+		$latest = CarbonImmutable::now( 'UTC' )->addSeconds( static::SQS_MAX_DELAY_SECONDS );
+
+		return $latest->lessThan( $delay ) ? $latest : $delay;
 	}
 
 	/**
 	 * Skips a target that failed send-time validation. A target another worker claimed first is left alone.
+	 *
+	 * When a segment is still `publishing` from an ambiguous attempt, the skip
+	 * is reported as `ambiguous`, with the "may have posted" warning ahead of
+	 * the reason, as fail() does for re-sends.
 	 *
 	 * @since 1.0.0
 	 *
@@ -764,8 +868,15 @@ class TargetSender
 	 */
 	protected function skip( SocialPostTarget $target, string $reason ): void
 	{
+		$kind = TargetErrorKind::Rejected;
+
+		if ( $target->segments()->where( 'status', SegmentStatus::Publishing->value )->exists() ) {
+			$kind   = TargetErrorKind::Ambiguous;
+			$reason = static::mayHavePostedMessage() . ' ' . $reason;
+		}
+
 		try {
-			$this->publisher->skipTarget( $target, $reason );
+			$this->publisher->skipTarget( $target, $reason, $kind );
 		} catch ( IllegalTransitionException ) {
 			return;
 		}
