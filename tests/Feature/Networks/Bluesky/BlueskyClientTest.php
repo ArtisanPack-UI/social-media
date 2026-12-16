@@ -22,6 +22,7 @@ use ArtisanPackUI\SocialMedia\Networks\Exceptions\RateLimitedException;
 use ArtisanPackUI\SocialMedia\Networks\Exceptions\RejectedException;
 use ArtisanPackUI\SocialMedia\Networks\Http\HostResolver;
 use ArtisanPackUI\SocialMedia\Networks\Http\SafeHttp;
+use ArtisanPackUI\SocialMedia\Networks\Http\UnsafeRequestException;
 use ArtisanPackUI\SocialMedia\Networks\Network;
 use ArtisanPackUI\SocialMedia\Networks\NetworkRegistry;
 use Carbon\CarbonImmutable;
@@ -612,6 +613,20 @@ describe( 'errors', function (): void {
 			->and( $exception )->not->toBeInstanceOf( AuthenticationException::class )
 			->and( $exception->retryable )->toBeFalse()
 			->and( $exception->context['reason'] )->toBe( 'private_address' );
+
+		Http::assertNothingSent();
+	} );
+
+	it( 'retries a post when the PDS host does not resolve', function (): void {
+		Http::fake();
+
+		$payload   = BlueskyAuthPayload::fromSession( Bluesky::DID, 'https://flaky.example', 'pw', Bluesky::accessJwt(), Bluesky::refreshJwt() );
+		$exception = ( $this->failure )( fn () => ( $this->client )( ( $this->account )( $payload ) )->publish( new PublishRequest( $this->key, 'Hello' ) ) );
+
+		expect( $exception )->toBeInstanceOf( RejectedException::class )
+			->and( $exception )->not->toBeInstanceOf( AmbiguousException::class )
+			->and( $exception->retryable )->toBeTrue()
+			->and( $exception->context['reason'] )->toBe( UnsafeRequestException::UNRESOLVABLE_HOST );
 
 		Http::assertNothingSent();
 	} );

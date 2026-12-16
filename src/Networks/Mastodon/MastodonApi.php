@@ -33,7 +33,7 @@ use Illuminate\Support\Str;
  * Every request goes through SafeHttp, because the instance URL is
  * user-supplied (0001). Failures become the package's network exceptions:
  *
- * - A SafeHttp refusal is a non-retryable RejectedException whose message names only the host, except an oversized response to a status post: that request was sent, so it's ambiguous.
+ * - A SafeHttp refusal is a non-retryable RejectedException whose message names only the host, except a host that doesn't resolve (retryable, since nothing was sent) and an oversized response to a status post (ambiguous, since that request was sent).
  * - A connection that was never made (DNS, connect or TLS failure, a connect timeout, or a deadline spent before sending) is a retryable RejectedException, even for a status post.
  * - Any other connection failure or timeout is an AmbiguousException for a status post, and a retryable RejectedException otherwise.
  * - 429 is a RateLimitedException, timed from `Retry-After` or `X-RateLimit-Reset`.
@@ -153,7 +153,7 @@ class MastodonApi
 				$exception->getMessage(),
 				Network::MASTODON,
 				$operation,
-				false,
+				UnsafeRequestException::UNRESOLVABLE_HOST === $exception->reason,
 				null,
 				[ 'host' => $exception->host ?? $host, 'reason' => $exception->reason ],
 				$exception,

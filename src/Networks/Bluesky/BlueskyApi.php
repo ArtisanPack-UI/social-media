@@ -34,7 +34,7 @@ use Illuminate\Support\Str;
  * Every request goes through SafeHttp, because the PDS comes from the
  * account's DID document (0001). Failures become the package's network exceptions:
  *
- * - A SafeHttp refusal is a non-retryable RejectedException, except an oversized response to a record write: that request was sent, so it's ambiguous.
+ * - A SafeHttp refusal is a non-retryable RejectedException, except a host that doesn't resolve (retryable, since nothing was sent) and an oversized response to a record write (ambiguous, since that request was sent).
  * - A connection that was never made (DNS, connect or TLS failure, a connect timeout, or a deadline spent before sending) is a retryable RejectedException, even for a record write.
  * - Any other connection failure or timeout (Laravel's ConnectionException, or a Guzzle transfer exception from older Laravel 12 releases) is an AmbiguousException for a record write, and a retryable RejectedException otherwise.
  * - 429 is a RateLimitedException, timed from `ratelimit-reset` (epoch seconds) or `Retry-After`.
@@ -262,7 +262,9 @@ class BlueskyApi
 			return new AmbiguousException( $exception->getMessage(), Network::BLUESKY, $operation, null, $context, $exception );
 		}
 
-		return new RejectedException( $exception->getMessage(), Network::BLUESKY, $operation, false, null, $context, $exception );
+		$retryable = UnsafeRequestException::UNRESOLVABLE_HOST === $exception->reason;
+
+		return new RejectedException( $exception->getMessage(), Network::BLUESKY, $operation, $retryable, null, $context, $exception );
 	}
 
 	/**

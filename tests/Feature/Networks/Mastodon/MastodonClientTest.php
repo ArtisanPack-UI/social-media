@@ -427,6 +427,20 @@ describe( 'error mapping', function (): void {
 		Http::assertNothingSent();
 	} );
 
+	it( 'retries a post when the instance host does not resolve', function (): void {
+		Http::fake();
+
+		$account   = ( $this->account )( [ 'external_id' => '1@flaky.example' ], new MastodonAuthPayload( 'https://flaky.example', '1', 'c', 's', 't' ) );
+		$exception = ( $this->failure )( fn () => ( $this->client )( $account )->publish( new PublishRequest( 'key-1', 'Hi' ) ) );
+
+		expect( $exception )->toBeInstanceOf( RejectedException::class )
+			->and( $exception )->not->toBeInstanceOf( AmbiguousException::class )
+			->and( $exception->retryable )->toBeTrue()
+			->and( $exception->context['reason'] )->toBe( UnsafeRequestException::UNRESOLVABLE_HOST );
+
+		Http::assertNothingSent();
+	} );
+
 	it( 'refuses an account without usable credentials as an authentication failure', function (): void {
 		Http::fake();
 
